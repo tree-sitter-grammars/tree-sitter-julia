@@ -15,7 +15,6 @@ const PREC = [
   'arrow',
   'lazy_or',
   'lazy_and',
-  'where', // FIXME
   'comparison',
   'pipe_left',
   'pipe_right',
@@ -24,6 +23,9 @@ const PREC = [
   'times',
   'rational',
   'bitshift',
+  'subtype',
+  'where',
+  'juxt',
   'prefix',
   'power',
   'decl',
@@ -38,6 +40,8 @@ PREC.tuple = -1;
 PREC.assign = -2;
 PREC.stmt = -3;
 PREC.macro_arg = -4;
+PREC.follow = -20;
+PREC.binding = 40;
 
 const OPERATORS = {
   assignment: `
@@ -55,7 +59,7 @@ const OPERATORS = {
 
   comparison: `
     > < >= <= == === != !==
-    ≥ ≤ ≡ ≠ ≢ ∈ ∉ ∋ ∌ ⊆ ⊈ ⊂ ⊄ ⊊ ∝ ∊ ∍ ∥ ∦ ∷ ∺ ∻ ∽ ∾ ≁ ≃ ≂ ≄ ≅ ≆ ≇ ≈ ≉ ≊ ≋ ≌ ≍ ≎ ≐
+    ≥ ≤ ≡ ≠ ≢ ∉ ∋ ∌ ⊆ ⊈ ⊂ ⊄ ⊊ ∝ ∊ ∍ ∥ ∦ ∷ ∺ ∻ ∽ ∾ ≁ ≃ ≂ ≄ ≅ ≆ ≇ ≈ ≉ ≊ ≋ ≌ ≍ ≎ ≐
     ≑ ≒ ≓ ≖ ≗ ≘ ≙ ≚ ≛ ≜ ≝ ≞ ≟ ≣ ≦ ≧ ≨ ≩ ≪ ≫ ≬ ≭ ≮ ≯ ≰ ≱ ≲ ≳ ≴ ≵ ≶ ≷ ≸ ≹ ≺ ≻ ≼ ≽ ≾
     ≿ ⊀ ⊁ ⊃ ⊅ ⊇ ⊉ ⊋ ⊏ ⊐ ⊑ ⊒ ⊜ ⊩ ⊬ ⊮ ⊰ ⊱ ⊲ ⊳ ⊴ ⊵ ⊶ ⊷ ⋍ ⋐ ⋑ ⋕ ⋖ ⋗ ⋘ ⋙ ⋚ ⋛ ⋜ ⋝ ⋞ ⋟ ⋠
     ⋡ ⋢ ⋣ ⋤ ⋥ ⋦ ⋧ ⋨ ⋩ ⋪ ⋫ ⋬ ⋭ ⋲ ⋳ ⋴ ⋵ ⋶ ⋷ ⋸ ⋹ ⋺ ⋻ ⋼ ⋽ ⋾ ⋿ ⟈ ⟉ ⟒ ⦷ ⧀ ⧁ ⧡ ⧣ ⧤ ⧥ ⩦ ⩧
@@ -133,24 +137,124 @@ const KEYWORDS = choice(
   'isa',
 );
 
+const OPERATOR_SUFFIX = /[²³¹ʰʲʳʷʸˡˢˣᴬᴮᴰᴱᴳᴴᴵᴶᴷᴸᴹᴺᴼᴾᴿᵀᵁᵂᵃᵇᵈᵉᵍᵏᵐᵒᵖᵗᵘᵛᵝᵞᵟᵠᵡᵢᵣᵤᵥᵦᵧᵨᵩᵪᶜᶠᶥᶦᶫᶰᶸᶻᶿ′-‷⁗⁰ⁱ⁴-₎ₐ-ₜⱼⱽꜛꜜꜝ]*/;
+
+// Infix operators except `^`, which binds tighter than juxtaposition
+const infixOperators = $ => [
+  $._pair_operator,
+  $._arrow_operator,
+  $._comparison_operator,
+  $._in_operator,
+  $._pipe_left_operator,
+  $._pipe_right_operator,
+  $._ellipsis_operator,
+  $._plus_operator,
+  $._times_operator,
+  $._rational_operator,
+  $._bitshift_operator,
+];
+
+/*
+ * Follow sets
+ *
+ * Parse states can only be merged if the same tokens are valid in them. What may follow an
+ * expression depends on the context (`)`, `end`, a newline, ...), so each context would get its own
+ * copy of most of the parse table.
+ *
+ * To avoid that, every expression may be followed by all of these tokens, as far as the grammar is
+ * concerned. This is done by the `*_follow` rules, which never match, since they end in a token
+ * that the scanner never returns. Only the scanner knows the context, see `src/scanner.c`.
+ *
+ * If the number of states goes up a lot after a change, the reason is probably an expression, a
+ * bracket, or an identifier in a new context where fewer tokens are valid.
+ */
+
+// Tokens after any expression
+const expressionFollow = $ => [
+  $._newline,
+  $._semicolon,
+  $._separator,
+  $._close,
+  $._end,
+  $._ternary_colon,
+  $._macro_end,
+  $._juxtapose,
+  $._immediate_string_start,
+  $._immediate_command_start,
+  'else',
+  'elseif',
+  'catch',
+  'finally',
+  'for',
+  'if',
+];
+
+// Tokens after an operand
+const operandFollow = $ => [
+  ...expressionFollow($),
+  ...infixOperators($),
+  $._assignment_operator,
+  $._lazy_or_operator,
+  $._lazy_and_operator,
+  $._tilde_operator,
+  $._unary_plus_operator,
+  'in',
+  'isa',
+  'where',
+  '=',
+  '::',
+  '?',
+  '...',
+];
+
+// Tokens after a name in an import or export list
+const nameFollow = $ => [
+  ...operandFollow($),
+  $._power_operator,
+  $._type_order_operator,
+  $._lparen,
+  $._lbracket,
+  $._lbrace,
+  '->',
+  token.immediate('\''),
+];
+
 export default grammar({
   name: 'julia',
 
   word: $ => $._word_identifier,
 
   inline: $ => [
-    $._block_form,
     $._terminator,
-    $._operation,
+    $._statement_form,
+    $._tuple_form,
+    $._item,
   ],
 
   externals: $ => [
-    $._block_comment_rest,
-    $._immediate_paren,
-    $._immediate_bracket,
-    $._immediate_brace,
+    // Real tokens. The scanner tracks brackets, so it can tell what newlines mean.
+    $._newline,
+    $._lparen,
+    $._lbracket,
+    $._lbrace,
+    $._close,
+    $._end,
+    $._ternary_colon,
+    $._quote_colon,
+    // Zero-width tokens
+    $._separator,
+    $._block_start,
+    $._signature_start,
+    $._ternary_start,
+    $._macro_start,
+    $._macro_end,
+    $._juxtapose,
+    $._operator_value,
     $._immediate_string_start,
     $._immediate_command_start,
+    $._immediate_suffix,
+    // Contents
+    $._block_comment_rest,
     $._content_cmd_1,
     $._content_cmd_1_raw,
     $._content_cmd_3,
@@ -161,14 +265,11 @@ export default grammar({
     $._content_str_3_raw,
     $._end_cmd,
     $._end_str,
-    $._immediate_juxtaposition,
+    // Never produced
+    $._never,
   ],
 
-  conflicts: $ => [
-    [$.juxtaposition_expression, $._primary_expression], // adjoint
-    [$.juxtaposition_expression, $._expression],
-    [$.matrix_row, $.comprehension_expression], // Comprehensions with newlines
-  ],
+  conflicts: $ => [],
 
   supertypes: $ => [
     $._expression,
@@ -177,66 +278,77 @@ export default grammar({
   ],
 
   extras: $ => [
-    /\s/,
+    /[\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]/,
     $.line_comment,
     $.block_comment,
   ],
 
   rules: {
     source_file: $ => optional(seq(
-      sep1($._terminator, $._block_form),
-      optional($._terminator)
+      sep1($._terminator, $._statement_form),
+      optional($._terminator),
     )),
 
     block: $ => seq(
-      sep1($._terminator, $._block_form),
-      optional($._terminator)
+      sep1($._terminator, $._statement_form),
+      optional($._terminator),
     ),
 
-    _block_form: $ => choice(
+    // Clauses may follow any block, as far as the grammar is concerned
+    _block: $ => choice(
+      $.block,
+      alias($._block_follow, $.block),
+    ),
+
+    _block_follow: $ => followedBy($, $.block, $._end, $._close, 'else', 'elseif', 'catch', 'finally'),
+
+    // Expressions, and what is only possible outside of brackets: `a, b` and `a, b = c, d`
+    _statement_form: $ => choice(
       $._expression,
-      $.assignment,
+      $._tuple_form,
+    ),
+
+    _tuple_form: $ => choice(
       $.open_tuple,
+      alias($._open_assignment, $.assignment),
     ),
 
-    _bracket_form: $ => choice(
-      $._expression,
-      alias($._closed_assignment, $.assignment),
-    ),
+    open_tuple: $ => prec(PREC.tuple, $._tuple_elements),
 
-    open_tuple: $ => prec(PREC.tuple, seq(
+    _tuple_elements: $ => prec(PREC.tuple, seq(
+      choice($._expression, $._tuple_elements),
+      ',',
       $._expression,
-      repeat1(seq(',', $._expression))
     )),
 
-    // assignments inside blocks
+    // Only on the left of an assignment: `a, = f()`
+    _trailing_tuple: $ => seq(choice($._expression, $._tuple_elements), ','),
+
+    _open_assignment: $ => prec.right(PREC.assign, choice(
+      seq($._expression, alias('=', $.operator), $._tuple_form),
+      seq(
+        choice($.open_tuple, alias($._trailing_tuple, $.open_tuple)),
+        alias('=', $.operator),
+        $._statement_form,
+      ),
+    )),
+
     assignment: $ => prec.right(PREC.assign, seq(
-      choice(
-        $._primary_expression,
-        $.open_tuple,
-        $._operation,
-        $.operator,
-      ),
+      $._expression,
       alias('=', $.operator),
-      $._block_form,
+      $._expression,
     )),
 
-    // assignments inside brackets
-    _closed_assignment: $ => prec.right(PREC.assign, seq(
-      choice(
-        $._primary_expression,
-        $._operation,
-        $.operator,
-      ),
-      alias('=', $.operator),
-      $._bracket_form,
-    )),
+    _expression_follow: $ => followedBy($, $._expression, ...expressionFollow($)),
+
+    _primary_follow: $ => followedBy($, $._primary_expression, ...operandFollow($), ',', ':'),
 
     _expression: $ => choice(
       $._definition,
       $._statement,
       $._primary_expression,
       $._operation,
+      $.assignment,
       $.compound_assignment_expression,
       $.macrocall_expression,
       $.arrow_function_expression,
@@ -245,8 +357,30 @@ export default grammar({
       $.operator,
       $.integer_literal,
       $.float_literal,
-      prec(-1, alias('begin', $.identifier)),
+      alias($._expression_follow, $.splat_expression), // never matches, but needs a name
     ),
+
+    // Where only primary expressions are possible, these are missing as well
+    _primary_operand: $ => choice(
+      $._primary_expression,
+      alias($._operand_follow, $.identifier),
+    ),
+
+    _operand_follow: $ => followedBy($, $._primary_expression, '->', $._power_operator, $._type_order_operator),
+
+    _bound_operand: $ => choice(
+      $._primary_expression,
+      alias($._bound_follow, $.identifier),
+    ),
+
+    _bound_follow: $ => followedBy($, $._primary_expression, '->', $._power_operator),
+
+    _factor_operand: $ => choice(
+      $._primary_expression,
+      alias($._factor_follow, $.identifier),
+    ),
+
+    _factor_follow: $ => followedBy($, $._primary_expression, '->', $._type_order_operator),
 
     // Definitions
 
@@ -259,71 +393,83 @@ export default grammar({
       $.macro_definition,
     ),
 
+    // The rest of a block after its header
+    _body: $ => seq($._terminator, optional($._block)),
+
     module_definition: $ => seq(
       choice('module', 'baremodule'),
-      field('name', choice($.identifier, $.interpolation_expression)),
-      optional($._terminator),
-      optional($.block),
-      'end',
+      $._block_start,
+      field('name', $._primary_operand),
+      optional($._body),
+      alias($._end, 'end'),
     ),
 
-    // TODO: Rename
-    type_head: $ => prec(PREC.stmt, choice(
-      $._primary_expression,
-      $.binary_expression,
-    )),
+    type_head: $ => prec(PREC.stmt, $._expression),
 
     abstract_definition: $ => seq(
       'abstract',
       'type',
+      $._block_start,
       $.type_head,
-      'end',
+      optional($._terminator),
+      alias($._end, 'end'),
     ),
 
     primitive_definition: $ => seq(
       'primitive',
       'type',
+      $._block_start,
       $.type_head,
-      $.integer_literal,
-      'end',
+      $._separator,
+      $._expression,
+      optional($._terminator),
+      alias($._end, 'end'),
     ),
 
     struct_definition: $ => seq(
       optional('mutable'),
       'struct',
+      $._block_start,
       $.type_head,
-      optional($._terminator),
-      optional($.block),
-      'end',
+      optional($._body),
+      alias($._end, 'end'),
     ),
 
-    signature: $ => prec(PREC.stmt, choice(
-      $.identifier, // zero-method definition
-      $.operator,
-      $.interpolation_expression,
-      $.call_expression,
-      alias($.tuple_expression, $.argument_list), // anonymous function
-      alias($.parenthesized_expression, $.argument_list),
-      $.typed_expression,
-      $.where_expression,
+    signature: $ => choice(
+      prec(PREC.stmt, $._expression),
+      prec(1, alias($.tuple_expression, $.argument_list)), // anonymous function
+      prec(1, alias($.parenthesized_expression, $.argument_list)),
+      $._typed_signature,
+    ),
+
+    _typed_signature: $ => choice(
+      alias($._typed_call, $.typed_expression),
+      alias($._where_typed_call, $.where_expression),
+    ),
+
+    _typed_call: $ => prec(PREC.dot, seq(
+      prec(PREC.dot, $.call_expression),
+      '::',
+      $._primary_operand,
     )),
+
+    _where_typed_call: $ => seq($._typed_signature, 'where', $._type_parameters),
 
     function_definition: $ => seq(
       'function',
+      $._signature_start,
       $.signature,
-      optional($._terminator),
-      optional($.block),
-      'end',
+      optional($._body),
+      alias($._end, 'end'),
     ),
 
     macro_definition: $ => seq(
       'macro',
+      $._signature_start,
       $.signature,
-      optional($._terminator),
-      optional($.block),
-      'end',
+      optional($._body),
+      alias($._end, 'end'),
     ),
-
 
     // Statements
 
@@ -349,87 +495,87 @@ export default grammar({
       $.using_statement,
     ),
 
-    compound_statement: $ => seq('begin', optional($._terminator), optional($.block), 'end'),
+    compound_statement: $ => seq(
+      'begin',
+      $._block_start,
+      optional($._semicolon),
+      optional($._block),
+      alias($._end, 'end'),
+    ),
 
-    quote_statement: $ => seq('quote', optional($._terminator), optional($.block), 'end'),
+    quote_statement: $ => seq(
+      'quote',
+      $._block_start,
+      optional($._semicolon),
+      optional($._block),
+      alias($._end, 'end'),
+    ),
 
     let_statement: $ => seq(
       'let',
-      sep(',', $._bracket_form),
-      $._terminator,
-      optional($.block),
-      'end',
+      $._block_start,
+      sep(',', $._expression),
+      optional($._body),
+      alias($._end, 'end'),
     ),
 
     if_statement: $ => seq(
       'if',
+      $._block_start,
       field('condition', $._expression),
-      optional($._terminator),
-      optional($.block),
+      optional($._body),
       field('alternative', repeat($.elseif_clause)),
       field('alternative', optional($.else_clause)),
-      'end',
+      alias($._end, 'end'),
     ),
 
     elseif_clause: $ => seq(
       'elseif',
       field('condition', $._expression),
-      optional($._terminator),
-      optional($.block),
+      optional($._body),
     ),
 
     else_clause: $ => seq(
       'else',
-      optional($._terminator),
-      optional($.block),
+      optional($._semicolon),
+      optional($._block),
     ),
 
     try_statement: $ => seq(
       'try',
-      optional($._terminator),
-      optional($.block),
-      choice(
-        seq(
-          $.catch_clause,
-          optional($.else_clause),
-          optional($.finally_clause),
-        ),
-        seq(
-          $.finally_clause,
-          optional($.catch_clause),
-          // `else` is not valid here.
-        ),
-      ),
-      'end',
+      $._block_start,
+      optional($._semicolon),
+      optional($._block),
+      repeat(choice($.catch_clause, $.else_clause, $.finally_clause)),
+      alias($._end, 'end'),
     ),
 
-    catch_clause: $ => prec(1, seq(
+    catch_clause: $ => seq(
       'catch',
       optional($.identifier),
-      optional($._terminator),
-      optional($.block),
-    )),
+      optional($._body),
+    ),
 
     finally_clause: $ => seq(
       'finally',
-      optional($._terminator),
-      optional($.block),
+      optional($._semicolon),
+      optional($._block),
     ),
 
     for_statement: $ => seq(
       'for',
+      $._block_start,
       sep1(',', $.for_binding),
-      optional($._terminator),
-      optional($.block),
-      'end',
+      optional($._body),
+      alias($._end, 'end'),
     ),
 
     while_statement: $ => seq(
       'while',
+      $._block_start,
       field('condition', $._expression),
-      optional($._terminator),
-      optional($.block),
-      'end',
+      optional($._body),
+      alias($._end, 'end'),
     ),
 
     break_statement: _ => 'break',
@@ -438,23 +584,14 @@ export default grammar({
 
     return_statement: $ => prec.right(PREC.stmt, seq(
       'return',
-      optional($._block_form),
+      optional(seq(optional($._separator), $._statement_form)),
     )),
 
-    const_statement: $ => prec.right(PREC.stmt, seq(
-      'const',
-      $._block_form,
-    )),
+    const_statement: $ => prec.right(PREC.stmt, seq('const', $._statement_form)),
 
-    global_statement: $ => prec.right(PREC.stmt, seq(
-      'global',
-      $._block_form,
-    )),
+    global_statement: $ => prec.right(PREC.stmt, seq('global', $._statement_form)),
 
-    local_statement: $ => prec.right(PREC.stmt, seq(
-      'local',
-      $._block_form,
-    )),
+    local_statement: $ => prec.right(PREC.stmt, seq('local', $._statement_form)),
 
     import_alias: $ => seq($._importable, 'as', $._exportable),
 
@@ -462,22 +599,49 @@ export default grammar({
       token(repeat1('.')),
       choice(
         $.identifier,
+        $.interpolation_expression,
         $._scoped_identifier,
+        $.macro_identifier,
+        $._scoped_macro,
       ),
     ),
 
     _exportable: $ => choice(
       $.identifier,
       $.macro_identifier,
-      $.operator,
+      alias($._any_operator, $.operator),
       $.interpolation_expression,
-      parenthesize($._exportable),
+      $.prefixed_string_literal, // var"..."
+      parenthesize($, $._exportable),
+      alias($._exportable_follow, $.identifier),
     ),
+
+    _exportable_follow: $ => followedBy($, $._exportable, ...nameFollow($)),
 
     _importable: $ => choice(
       $._exportable,
       alias($._scoped_identifier, $.import_path),
+      alias($._scoped_macro, $.import_path),
+      alias($._scoped_operator, $.import_path),
       $.import_path,
+      alias($._import_follow, $.import_path),
+    ),
+
+    _import_follow: $ => followedBy($, $.import_path, ...nameFollow($)),
+
+    _scoped_operator: $ => prec(1, seq(
+      choice($.identifier, $._scoped_identifier),
+      // The dot is part of the operator
+      alias(
+        choice(...infixOperators($), $._power_operator, $._prefix_operator, $._type_order_operator),
+        $.operator,
+      ),
+    )),
+
+    _scoped_macro: $ => seq(
+      choice($.identifier, $._scoped_identifier),
+      token.immediate('.'),
+      $.macro_identifier,
     ),
 
     _import_list: $ => prec.right(sep1(',', choice(
@@ -487,7 +651,7 @@ export default grammar({
 
     selected_import: $ => seq(
       $._importable,
-      token.immediate(':'),
+      ':',
       $._import_list,
     ),
 
@@ -495,21 +659,9 @@ export default grammar({
 
     public_statement: $ => seq('public', prec.right(sep1(',', $._exportable))),
 
-    import_statement: $ => seq(
-      'import',
-      choice(
-        $._import_list,
-        $.selected_import,
-      ),
-    ),
+    import_statement: $ => seq('import', choice($._import_list, $.selected_import)),
 
-    using_statement: $ => seq(
-      'using',
-      choice(
-        $._import_list,
-        $.selected_import,
-      ),
-    ),
+    using_statement: $ => seq('using', choice($._import_list, $.selected_import)),
 
     // Primary expressions can be called, indexed, accessed, and type parametrized.
     _primary_expression: $ => choice(
@@ -529,6 +681,8 @@ export default grammar({
       $.index_expression,
       $.interpolation_expression,
       $.quote_expression,
+      alias('begin', $.identifier), // in indices
+      alias($._primary_follow, $.identifier),
     ),
 
     _array: $ => choice(
@@ -537,91 +691,87 @@ export default grammar({
       $.vector_expression,
     ),
 
-    comprehension_expression: $ => prec(PREC.array, seq(
-      '[',
-      $._bracket_form,
-      optional($._terminator),
+    _generator_clauses: $ => seq(
       $.for_clause,
-      repeat(choice(
-        $.for_clause,
-        $.if_clause,
-      )),
-      ']',
-    )),
-
-    generator: $ => seq(
-      $._bracket_form,
-      $.for_clause,
-      repeat(choice(
-        $.for_clause,
-        $.if_clause,
-      )),
+      repeat(choice($.for_clause, $.if_clause)),
     ),
 
-    if_clause: $ => seq(
-      'if',
+    comprehension_expression: $ => seq(
+      alias($._lbracket, '['),
       $._expression,
+      $._generator_clauses,
+      alias($._close, ']'),
     ),
 
-    for_clause: $ => prec.right(seq(
-      'for',
-      sep1(',', $.for_binding),
-    )),
+    generator: $ => seq($._expression, $._generator_clauses),
 
-    for_binding: $ => prec(1, seq(
+    if_clause: $ => seq('if', $._expression),
+
+    for_clause: $ => prec.right(seq('for', sep1(',', $.for_binding))),
+
+    // These also look like comparisons and assignments
+    for_binding: $ => prec(PREC.binding, seq(
       optional('outer'),
-      choice(
-        $.identifier,
-        $.tuple_expression,
-        alias($.parenthesized_expression, $.tuple_expression),
-        $.typed_expression,
-        $.interpolation_expression,
-      ),
-      alias(choice('in', '=', '∈'), $.operator),
+      $._expression,
+      alias(choice('in', '=', $._in_operator), $.operator),
       $._expression,
     )),
 
-    matrix_expression: $ => prec(PREC.array, seq(
-      '[',
-      $.matrix_row,
-      repeat(seq($._terminator, $.matrix_row)),
-      optional($._terminator),
-      ']',
-    )),
+    // `[a]` is a vector, so a matrix needs a separator
+    matrix_expression: $ => seq(
+      alias($._lbracket, '['),
+      choice(
+        $._semicolon, // `[;;]`
+        alias($._wide_row, $.matrix_row),
+        seq(
+          choice(alias($._wide_row, $.matrix_row), alias($._expression, $.matrix_row)),
+          $._row_end,
+          optional(seq(sep1($._row_end, $.matrix_row), optional($._row_end))),
+        ),
+      ),
+      alias($._close, ']'),
+    ),
 
-    matrix_row: $ => repeat1(prec(PREC.array, $._bracket_form)),
+    _row_end: $ => choice(seq($._newline, optional($._semicolon)), $._semicolon),
+
+    _wide_row: $ => seq($._expression, repeat1(seq($._separator, $._expression))),
+
+    matrix_row: $ => sep1($._separator, $._expression),
 
     vector_expression: $ => seq(
-      '[',
-      sep(',', $._bracket_form),
+      alias($._lbracket, '['),
+      sep(',', $._expression),
       optional(','),
-      ']',
+      alias($._close, ']'),
     ),
 
-    _paren_item: $ => choice($._bracket_form, $.generator),
+    _item: $ => choice($._expression, $.generator),
 
-    _paren_block: $ => seq(sep1($._semicolon, $._paren_item), optional($._semicolon)),
+    _paren_block: $ => seq(sep1($._semicolon, $._item), optional($._semicolon)),
 
-    parenthesized_expression: $ => prec.dynamic(1, parenthesize($._paren_block)),
+    _item_list: $ => seq(
+      sep1(choice(',', $._semicolon, seq(',', $._semicolon)), $._item),
+      optional(choice(',', $._semicolon)),
+    ),
 
-    tuple_expression: $ => parenthesize(optional(choice(
+    parenthesized_expression: $ => parenthesize($, $._paren_block),
+
+    tuple_expression: $ => parenthesize($, optional(choice(
       $._semicolon,
       seq($._semicolon, $._item_list),
-      seq($._paren_block, ',', optional($._item_list)),
+      seq($._paren_block, ',', optional($._semicolon), optional($._item_list)),
     ))),
 
-    argument_list: $ => parenthesize(
+    argument_list: $ => parenthesize($,
       optional($._semicolon),
       optional(choice($._item_list, ',')),
     ),
 
-    _item_list: $ => seq(sep1(choice(',', $._semicolon), $._paren_item), optional(',')),
-
     curly_expression: $ => seq(
-      '{',
-      sep(',', $._bracket_form),
+      alias($._lbrace, '{'),
+      sep(',', $._expression),
       optional(','),
-      '}',
+      alias($._close, '}'),
     ),
 
     adjoint_expression: $ => seq(
@@ -640,32 +790,35 @@ export default grammar({
       ),
     )),
 
-    index_expression: $ => seq(
-      $._primary_expression,
-      $._immediate_bracket,
-      $._array,
-    ),
+    index_expression: $ => seq($._primary_expression, $._array),
 
     parametrized_type_expression: $ => seq(
-      $._primary_expression,
-      $._immediate_brace,
+      choice($._primary_expression, $.operator),
       $.curly_expression,
     ),
 
-    call_expression: $ => seq(
-      choice($._primary_expression, $.operator),
-      $._immediate_paren,
-      $.argument_list,
-      optional($.do_clause),
-    ),
+    call_expression: $ => prec.right(choice(
+      seq(
+        choice($._primary_expression, $.operator),
+        $.argument_list,
+        optional($.do_clause),
+      ),
+      // `-(a, b)` is a call, but `-(a)` is a unary operation
+      prec(1, seq(
+        alias(choice($._prefix_operator, $._type_order_operator), $.operator),
+        alias(choice($.tuple_expression, $._splat_argument), $.argument_list),
+        optional($.do_clause),
+      )),
+    )),
 
-    broadcast_call_expression: $ => seq(
+    _splat_argument: $ => prec(1, parenthesize($, $.splat_expression)),
+
+    broadcast_call_expression: $ => prec.right(seq(
       $._primary_expression,
       token.immediate('.'),
-      $._immediate_paren,
       $.argument_list,
       optional($.do_clause),
-    ),
+    )),
 
     _qualified_macro_identifier: $ => seq(
       $._primary_expression,
@@ -678,29 +831,28 @@ export default grammar({
       $.macro_identifier,
     ),
 
-    _closed_macrocall_expression: $ => seq(
+    _closed_macrocall_expression: $ => prec.right(seq(
       $._macro_head,
       choice(
-        seq($._immediate_brace, $.curly_expression),
-        seq($._immediate_bracket, $._array),
-        seq(
-          $._immediate_paren,
-          $.argument_list,
-          optional($.do_clause)
-        ),
+        $.curly_expression,
+        $._array,
+        seq($.argument_list, optional($.do_clause)),
       ),
-    ),
+    )),
 
-    macrocall_expression: $ => prec.right(seq($._macro_head, optional($.macro_argument_list))),
+    macrocall_expression: $ => prec(PREC.macro_arg, seq(
+      $._macro_head,
+      optional(seq($._macro_start, $.macro_argument_list, $._macro_end)),
+    )),
 
-    macro_argument_list: $ => prec.left(repeat1(prec(PREC.macro_arg, $._block_form))),
+    macro_argument_list: $ => sep1($._separator, $._statement_form),
 
     do_clause: $ => seq(
       'do',
-      sep(',', $._bracket_form),
-      $._terminator,
-      optional($.block),
-      'end',
+      $._block_start,
+      sep(',', $._expression),
+      optional($._body),
+      alias($._end, 'end'),
     ),
 
     interpolation_expression: $ => prec.right(PREC.prefix, seq(
@@ -714,39 +866,40 @@ export default grammar({
         $.tuple_expression,
         $._array,
         $._string,
+        $.interpolation_expression,
       ),
     )),
 
     quote_expression: $ => prec.right(PREC.prefix, seq(
-      ':',
+      alias($._quote_colon, ':'),
       choice(
         $.integer_literal,
         $.float_literal,
         $._string,
         $.identifier,
-        $.operator,
-        seq($._immediate_brace, $.curly_expression),
-        seq($._immediate_bracket, $._array),
-        seq($._immediate_paren, choice(
-          $.parenthesized_expression,
-          $.tuple_expression,
-          // Syntactic operators in parentheses
-          parenthesize(
-            alias(
-              choice(
-                '::', ':=', '.=', '=',
-                $._assignment_operator,
-                $._lazy_or_operator,
-                $._lazy_and_operator,
-                $._syntactic_operator,
-              ),
-              $.operator,
-            ),
+        $.boolean_literal,
+        alias($._any_operator, $.operator),
+        $.curly_expression,
+        $.interpolation_expression,
+        alias($._quoted_macrocall, $.macrocall_expression),
+        $._array,
+        $.parenthesized_expression,
+        $.tuple_expression,
+        // Syntactic operators in parentheses
+        parenthesize($, alias(
+          choice(
+            '::', '=',
+            $._assignment_operator,
+            $._lazy_or_operator,
+            $._lazy_and_operator,
+            $._syntactic_operator,
           ),
+          $.operator,
         )),
         // Syntactic operators without parentheses
         alias(
           choice(
+            '=',
             $._assignment_operator,
             $._lazy_or_operator,
             $._lazy_and_operator,
@@ -758,6 +911,13 @@ export default grammar({
       ),
     )),
 
+    _quoted_macrocall: $ => prec.right(PREC.dot, seq(
+      $.macro_identifier,
+      optional(choice(
+        $.argument_list,
+        seq($._macro_start, $.macro_argument_list, $._macro_end),
+      )),
+    )),
 
     // Operations
 
@@ -775,9 +935,15 @@ export default grammar({
       const table = [
         [prec.right, PREC.pair, $._pair_operator],
         [prec.right, PREC.arrow, $._arrow_operator],
-        [prec.left, PREC.lazy_or, $._lazy_or_operator],
-        [prec.left, PREC.lazy_and, $._lazy_and_operator],
-        [prec.left, PREC.comparison, choice('in', 'isa', $._comparison_operator, $._type_order_operator)],
+        [prec.right, PREC.lazy_or, $._lazy_or_operator],
+        [prec.right, PREC.lazy_and, $._lazy_and_operator],
+        [prec.left, PREC.comparison, choice(
+          'in',
+          'isa',
+          $._in_operator,
+          $._comparison_operator,
+          $._type_order_operator,
+        )],
         [prec.right, PREC.pipe_left, $._pipe_left_operator],
         [prec.left, PREC.pipe_right, $._pipe_right_operator],
         [prec.left, PREC.colon, $._ellipsis_operator],
@@ -785,7 +951,7 @@ export default grammar({
         [prec.left, PREC.times, $._times_operator],
         [prec.left, PREC.rational, $._rational_operator],
         [prec.left, PREC.bitshift, $._bitshift_operator],
-        [prec.left, PREC.power, $._power_operator],
+        [prec.right, PREC.power, $._power_operator],
       ];
 
       return choice(...table.map(([fn, prec, op]) => fn(prec, seq(
@@ -795,19 +961,27 @@ export default grammar({
       ))));
     },
 
-    unary_expression: $ => prec.right(PREC.prefix, seq(
-      alias(choice(
-        $._tilde_operator,
-        $._type_order_operator,
-        $._unary_operator,
-        $._unary_plus_operator,
-      ), $.operator),
-      $._expression,
-    )),
+    // Without the marker from the scanner, these are always prefix operators
+    _prefix_operator: $ => choice(
+      $._tilde_operator,
+      $._unary_operator,
+      $._unary_plus_operator,
+    ),
+
+    unary_expression: $ => choice(
+      prec.right(PREC.prefix, seq(
+        alias($._prefix_operator, $.operator),
+        $._expression,
+      )),
+      prec.right(PREC.subtype, seq(
+        alias($._type_order_operator, $.operator), // `<:T where T`
+        $._expression,
+      )),
+    ),
 
     range_expression: $ => prec.left(PREC.colon, seq(
       $._expression,
-      token.immediate(':'),
+      ':',
       $._expression,
     )),
 
@@ -816,57 +990,61 @@ export default grammar({
     ternary_expression: $ => prec.right(PREC.conditional, seq(
       $._expression,
       '?',
-      $._bracket_form,
-      ':',
-      $._bracket_form,
+      $._ternary_start,
+      $._expression,
+      alias($._ternary_colon, ':'),
+      prec(PREC.stmt, $._expression), // extends as far as possible
     )),
 
     typed_expression: $ => prec(PREC.decl, seq(
       $._expression,
       '::',
-      $._primary_expression,
+      $._type,
     )),
 
     unary_typed_expression: $ => prec.right(PREC.prefix, seq(
       '::',
-      $._primary_expression,
+      $._type,
     )),
 
     arrow_function_expression: $ => prec.right(PREC.afunc, seq(
       choice(
-        $.identifier,
+        $._primary_expression,
         alias($.tuple_expression, $.argument_list),
         alias($.parenthesized_expression, $.argument_list),
         $.typed_expression,
+        $.unary_typed_expression,
       ),
       '->',
-      $._bracket_form,
+      prec(PREC.stmt, $._expression), // extends as far as possible
     )),
 
-    juxtaposition_expression: $ => prec.left(choice(
-      seq(
-        choice(
-          $.integer_literal,
-          $.float_literal,
-          $.adjoint_expression,
-        ),
-        $._primary_expression,
+    juxtaposition_expression: $ => prec.left(PREC.juxt, seq(
+      choice(
+        $.integer_literal,
+        $.float_literal,
+        $.adjoint_expression,
+        $.parenthesized_expression,
+        $.call_expression,
+        $.index_expression,
+        $.juxtaposition_expression,
       ),
-      // Closing brackets directly followed by an identifier or prefixed string
-      seq(
-        choice(
-          $.parenthesized_expression,
-          $.call_expression,
-          $.index_expression,
-          $.juxtaposition_expression, // 2(a)u"m"
-        ),
-        $._immediate_juxtaposition,
-        $._primary_expression,
+      $._juxtapose,
+      choice(
+        $._factor_operand,
+        $.unary_expression, // `2√x`
+        alias($._power_expression, $.binary_expression), // `2x^2`
       ),
+    )),
+
+    _power_expression: $ => prec.right(PREC.power, seq(
+      $._primary_expression,
+      alias($._power_operator, $.operator),
+      $._expression,
     )),
 
     compound_assignment_expression: $ => prec.right(PREC.assign, seq(
-      $._primary_expression,
+      $._expression,
       alias(choice($._assignment_operator, $._tilde_operator), $.operator),
       $._expression,
     )),
@@ -874,27 +1052,65 @@ export default grammar({
     where_expression: $ => prec.left(PREC.where, seq(
       $._expression,
       'where',
-      $._expression,
+      $._type_parameters,
     )),
 
+    _type_parameters: $ => choice(
+      prec(1, $.curly_expression),
+      $._bound_operand,
+      alias($._type_bounds, $.binary_expression),
+    ),
+
+    _type_bounds: $ => prec.right(PREC.dot, seq(
+      $._primary_expression,
+      alias($._type_order_operator, $.operator),
+      choice($._bound_operand, alias($._type_bounds, $.binary_expression)),
+    )),
+
+    // In `x::T where S`, the parameter belongs to the type, except in signatures
+    _type: $ => choice(
+      $._primary_operand,
+      alias($._where_type, $.where_expression),
+    ),
+
+    _where_type: $ => prec.left(PREC.dot, seq(
+      $._type,
+      'where',
+      $._type_parameters,
+    )),
 
     // Tokens
 
-    macro_identifier: $ => seq('@', choice(
-      $.identifier,
-      $.operator,
-      alias($._syntactic_operator, $.operator),
-      alias($._scoped_identifier, $.field_expression),
+    macro_identifier: $ => seq('@', $._macro_name),
+
+    // These don't share rules with expressions, since different tokens may follow
+    _macro_name: $ => choice(
+      alias($._macro_word, $.identifier),
+      alias(choice($._any_operator, $._syntactic_operator), $.operator),
+      alias($._interpolated_name, $.interpolation_expression),
+      alias($._scoped_macro_name, $.field_expression),
+    ),
+
+    _macro_word: $ => $._word_identifier,
+
+    _scoped_macro_name: $ => prec(1, seq(
+      choice(
+        alias($._macro_word, $.identifier),
+        alias($._scoped_macro_name, $.field_expression),
+      ),
+      token.immediate('.'),
+      choice(
+        alias($._macro_word, $.identifier),
+        alias($._interpolated_name, $.interpolation_expression),
+      ),
     )),
 
+    _interpolated_name: $ => seq('$', alias($._macro_word, $.identifier)),
+
     _scoped_identifier: $ => seq(
+      choice($.identifier, $.interpolation_expression, $._scoped_identifier),
+      token.immediate('.'),
       choice($.identifier, $.interpolation_expression),
-      repeat1(
-        seq(
-          token.immediate('.'),
-          choice($.identifier, $.interpolation_expression),
-        ),
-      ),
     ),
 
     _word_identifier: _ => {
@@ -906,6 +1122,7 @@ export default grammar({
         ';',
         '@',
         '~',
+        '∈',
         '(', ')',
         '{', '}',
         ...Object.values(OPERATORS),
@@ -917,7 +1134,7 @@ export default grammar({
         .replace(/\s+/g, '');
 
       // Some symbols in Sm and So unicode categories that are identifiers
-      const validMathSymbols = '°∀-∇∎-∑∫-∳';
+      const validMathSymbols = '°■-▶▸-◿∞⊤⊥∀-∇∎-∑∫-∳';
 
       // Some operators are also part of the Emoji capture group and have to be
       // excluded as identifiers.
@@ -945,7 +1162,7 @@ export default grammar({
       const dec = numeral('0-9');
       const hex = numeral('0-9a-fA-F');
       const exponent = /[eEf][+-]?\d+/;
-      const hex_exponent = /p[+-]?\d+/;
+      const hex_exponent = /[pP][+-]?\d+/;
 
       const leading_period = token(seq(
         '.',
@@ -990,6 +1207,7 @@ export default grammar({
       '\'',
       choice(
         /[^'\\]/,
+        '\'',
         ESCAPE_SEQUENCE,
       ),
       '\'',
@@ -1026,7 +1244,7 @@ export default grammar({
       ),
     ),
 
-    prefixed_string_literal: $ => prec.left(seq(
+    prefixed_string_literal: $ => prec.left(100, seq(
       field('prefix', $.identifier),
       $._immediate_string_start,
       choice(
@@ -1041,10 +1259,10 @@ export default grammar({
           $._end_str,
         ),
       ),
-      optional(field('suffix', $.identifier)),
+      optional(field('suffix', alias($._immediate_suffix, $.identifier))),
     )),
 
-    prefixed_command_literal: $ => prec.left(seq(
+    prefixed_command_literal: $ => prec.left(100, seq(
       field('prefix', $.identifier),
       $._immediate_command_start,
       choice(
@@ -1059,36 +1277,28 @@ export default grammar({
           $._end_cmd,
         ),
       ),
-      optional(field('suffix', $.identifier)),
+      optional(field('suffix', alias($._immediate_suffix, $.identifier))),
     )),
 
     string_interpolation: $ => seq(
       '$',
       choice(
-        $.identifier,
-        seq($._immediate_paren, parenthesize($._bracket_form)),
+        alias($._interpolated_word, $.identifier),
+        parenthesize($, $._expression),
       ),
     ),
 
+    _interpolated_word: $ => $._word_identifier,
+
+    // Syntactic operators (&&, +=, etc) cannot be used as values.
     operator: $ => choice(
-      // NOTE: Syntactic operators (&&, +=, etc) cannot be used as identifiers.
-      $._pair_operator,
-      $._arrow_operator,
-      $._comparison_operator,
-      $._pipe_left_operator,
-      $._pipe_right_operator,
-      $._ellipsis_operator,
-      ':',
-      $._plus_operator,
-      $._times_operator,
-      $._rational_operator,
-      $._bitshift_operator,
-      $._power_operator,
-      $._tilde_operator,
-      $._type_order_operator,
-      $._unary_operator,
-      $._unary_plus_operator,
+      $._infix_operator,
+      seq($._operator_value, choice($._prefix_operator, $._type_order_operator)),
     ),
+
+    _any_operator: $ => choice($._infix_operator, $._prefix_operator, $._type_order_operator),
+
+    _infix_operator: $ => choice(':', $._power_operator, ...infixOperators($)),
 
     _assignment_operator: _ => choice(':=', '$=', '.=', addDot(OPERATORS.assignment)),
 
@@ -1099,6 +1309,8 @@ export default grammar({
     _lazy_or_operator: _ => addDot('||'),
 
     _lazy_and_operator: _ => addDot('&&'),
+
+    _in_operator: _ => addDot('∈'),
 
     _comparison_operator: _ => addDot(OPERATORS.comparison),
 
@@ -1118,7 +1330,6 @@ export default grammar({
 
     _power_operator: _ => addDot(OPERATORS.power),
 
-
     _tilde_operator: _ => addDot('~'), // unary or assignment
 
     _type_order_operator: _ => addDot('<: >:'), // unary or comparison
@@ -1127,13 +1338,15 @@ export default grammar({
 
     _unary_plus_operator: _ => addDot(OPERATORS.unary_plus),
 
-
     _syntactic_operator: _ => choice('$', '.', '...', '->', '?'),
-
 
     _semicolon: _ => seq(';', repeat(token.immediate(';'))),
 
-    _terminator: $ => choice(/\r?\n/, $._semicolon),
+    _terminator: $ => choice(
+      seq($._newline, optional($._semicolon)),
+      $._semicolon,
+      seq($._separator, optional($._semicolon)), // `if a b end`, and docstrings on the same line
+    ),
 
     block_comment: $ => seq(/#=/, $._block_comment_rest),
 
@@ -1166,7 +1379,7 @@ function sep1(separator, rule) {
  */
 function addDot(operatorString) {
   const operators = operatorString.trim().split(/\s+/);
-  return token(seq(optional('.'), operators.length > 1 ? choice(...operators) : operators[0]));
+  return token(seq(optional('.'), operators.length > 1 ? choice(...operators) : operators[0], OPERATOR_SUFFIX));
 }
 
 /**
@@ -1177,9 +1390,20 @@ function numeral(range) {
 }
 
 /**
+ * Makes the tokens valid after the rule, without ever matching. See "Follow sets" above.
+ *
+ * @param {GrammarSymbols<string>} $
+ * @param {RuleOrLiteral} rule
+ * @param {RuleOrLiteral[]} tokens
+ */
+function followedBy($, rule, ...tokens) {
+  return prec(PREC.follow, seq(rule, choice(...tokens), $._never));
+}
+
+/**
  *
  * @param {...any} rules
  */
-function parenthesize(...rules) {
-  return seq('(', ...rules, ')');
+function parenthesize($, ...rules) {
+  return seq(alias($._lparen, '('), ...rules, alias($._close, ')'));
 }

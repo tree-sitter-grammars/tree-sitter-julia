@@ -10,7 +10,9 @@
     (macro_definition)
     (assignment)
     (const_statement)
+    (open_tuple)
     (call_expression)
+    (unary_expression)
     (identifier)
   ]
   (#set! injection.language "markdown"))

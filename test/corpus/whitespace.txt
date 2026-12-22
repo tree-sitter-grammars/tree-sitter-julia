@@ -1,0 +1,541 @@
+==============================
+newlines in brackets
+==============================
+
+foo(a
+    , b,
+    c
+)
+x = (a
+     + b)
+(a +
+ b;
+ c)
+xs = [f(x)
+      for x in xs
+      if x > 0]
+T{A,
+  B
+}
+
+---
+
+(source_file
+  (call_expression
+    (identifier)
+    (argument_list (identifier) (identifier) (identifier)))
+  (assignment
+    (identifier)
+    (operator)
+    (parenthesized_expression
+      (binary_expression (identifier) (operator) (identifier))))
+  (parenthesized_expression
+    (binary_expression (identifier) (operator) (identifier))
+    (identifier))
+  (assignment
+    (identifier)
+    (operator)
+    (comprehension_expression
+      (call_expression (identifier) (argument_list (identifier)))
+      (for_clause (for_binding (identifier) (operator) (identifier)))
+      (if_clause
+        (binary_expression (identifier) (operator) (integer_literal)))))
+  (parametrized_type_expression
+    (identifier)
+    (curly_expression (identifier) (identifier))))
+
+==============================
+newlines in arrays
+==============================
+
+[a
+ b]
+[a b
+ # comment
+ c d
+
+ e f]
+[
+  a, # comment
+  b
+]
+[a +
+ b
+ c]
+[(a
+  + b) c]
+
+---
+
+(source_file
+  (matrix_expression
+    (matrix_row (identifier))
+    (matrix_row (identifier)))
+  (matrix_expression
+    (matrix_row (identifier) (identifier))
+    (line_comment)
+    (matrix_row (identifier) (identifier))
+    (matrix_row (identifier) (identifier)))
+  (vector_expression (identifier) (line_comment) (identifier))
+  (matrix_expression
+    (matrix_row
+      (binary_expression (identifier) (operator) (identifier)))
+    (matrix_row (identifier)))
+  (matrix_expression
+    (matrix_row
+      (parenthesized_expression
+        (binary_expression (identifier) (operator) (identifier)))
+      (identifier))))
+
+==============================
+whitespace in arrays
+==============================
+
+[a - b]
+[a -b]
+[a - b c]
+[a, -b]
+[f (x)]
+[f(x) (y)]
+[a [b]]
+[x ? y : z w]
+[a :b]
+[a' b']
+
+---
+
+(source_file
+  (vector_expression
+    (binary_expression (identifier) (operator) (identifier)))
+  (matrix_expression
+    (matrix_row
+      (identifier)
+      (unary_expression (operator) (identifier))))
+  (matrix_expression
+    (matrix_row
+      (binary_expression (identifier) (operator) (identifier))
+      (identifier)))
+  (vector_expression
+    (identifier)
+    (unary_expression (operator) (identifier)))
+  (matrix_expression
+    (matrix_row (identifier) (parenthesized_expression (identifier))))
+  (matrix_expression
+    (matrix_row
+      (call_expression
+        (identifier)
+        (argument_list (identifier)))
+      (parenthesized_expression (identifier))))
+  (matrix_expression
+    (matrix_row (identifier) (vector_expression (identifier))))
+  (matrix_expression
+    (matrix_row
+      (ternary_expression (identifier) (identifier) (identifier))
+      (identifier)))
+  (matrix_expression
+    (matrix_row (identifier) (quote_expression (identifier))))
+  (matrix_expression
+    (matrix_row
+      (adjoint_expression (identifier))
+      (adjoint_expression (identifier)))))
+
+==============================
+blocks in brackets
+==============================
+
+foo(begin
+    a
+    b
+end, c)
+[if x
+     y
+ else
+     z
+ end for x in xs]
+map(xs) do x
+    x -1
+    @m x
+end
+(function (x)
+    x
+end)(1)
+
+---
+
+(source_file
+  (call_expression
+    (identifier)
+    (argument_list
+      (compound_statement
+        (block (identifier) (identifier)))
+      (identifier)))
+  (comprehension_expression
+    (if_statement
+      (identifier)
+      (block (identifier))
+      (else_clause (block (identifier))))
+    (for_clause (for_binding (identifier) (operator) (identifier))))
+  (call_expression
+    (identifier)
+    (argument_list (identifier))
+    (do_clause
+      (identifier)
+      (block
+        (binary_expression (identifier) (operator) (integer_literal))
+        (macrocall_expression
+          (macro_identifier (identifier))
+          (macro_argument_list (identifier))))))
+  (call_expression
+    (parenthesized_expression
+      (function_definition
+        (signature
+          (argument_list (identifier)))
+        (block (identifier))))
+    (argument_list (integer_literal))))
+
+==============================
+begin and end in indices
+==============================
+
+x[begin]
+x[end]
+x[end - 1, begin:end]
+x[if a b else c end]
+x[f(end)[end]]
+1[end]
+begin (a)end
+
+---
+
+(source_file
+  (index_expression (identifier) (vector_expression (identifier)))
+  (index_expression (identifier) (vector_expression (identifier)))
+  (index_expression
+    (identifier)
+    (vector_expression
+      (binary_expression (identifier) (operator) (integer_literal))
+      (range_expression (identifier) (identifier))))
+  (index_expression
+    (identifier)
+    (vector_expression
+      (if_statement
+        (identifier)
+        (block (identifier))
+        (else_clause (block (identifier))))))
+  (index_expression
+    (identifier)
+    (vector_expression
+      (index_expression
+        (call_expression
+          (identifier)
+          (argument_list (identifier)))
+        (vector_expression (identifier)))))
+  (juxtaposition_expression
+    (integer_literal)
+    (vector_expression (identifier)))
+  (compound_statement (block (parenthesized_expression (identifier)))))
+
+==============================
+whitespace in macro calls
+==============================
+
+@m a b
+@m(a, b)
+@m (a, b)
+@m [a] b
+@m[a]
+@m a - b
+@m a -b
+@m -a
+@m a ? b : c
+@m a :b
+@m a # comment
+f(@m a, b)
+[@m(a) b]
+(@m a
+   b)
+if @m a
+end
+
+---
+
+(source_file
+  (macrocall_expression
+    (macro_identifier (identifier))
+    (macro_argument_list (identifier) (identifier)))
+  (macrocall_expression
+    (macro_identifier (identifier))
+    (argument_list (identifier) (identifier)))
+  (macrocall_expression
+    (macro_identifier (identifier))
+    (macro_argument_list (tuple_expression (identifier) (identifier))))
+  (macrocall_expression
+    (macro_identifier (identifier))
+    (macro_argument_list (vector_expression (identifier)) (identifier)))
+  (macrocall_expression
+    (macro_identifier (identifier))
+    (vector_expression (identifier)))
+  (macrocall_expression
+    (macro_identifier (identifier))
+    (macro_argument_list
+      (binary_expression (identifier) (operator) (identifier))))
+  (macrocall_expression
+    (macro_identifier (identifier))
+    (macro_argument_list
+      (identifier)
+      (unary_expression (operator) (identifier))))
+  (macrocall_expression
+    (macro_identifier (identifier))
+    (macro_argument_list (unary_expression (operator) (identifier))))
+  (macrocall_expression
+    (macro_identifier (identifier))
+    (macro_argument_list
+      (ternary_expression (identifier) (identifier) (identifier))))
+  (macrocall_expression
+    (macro_identifier (identifier))
+    (macro_argument_list (identifier) (quote_expression (identifier))))
+  (macrocall_expression
+    (macro_identifier (identifier))
+    (macro_argument_list (identifier)))
+  (line_comment)
+  (call_expression
+    (identifier)
+    (argument_list
+      (macrocall_expression
+        (macro_identifier (identifier))
+        (macro_argument_list (open_tuple (identifier) (identifier))))))
+  (matrix_expression
+    (matrix_row
+      (macrocall_expression
+        (macro_identifier (identifier))
+        (argument_list (identifier)))
+      (identifier)))
+  (parenthesized_expression
+    (macrocall_expression
+      (macro_identifier (identifier))
+      (macro_argument_list (identifier) (identifier))))
+  (if_statement
+    (macrocall_expression
+      (macro_identifier (identifier))
+      (macro_argument_list (identifier)))))
+
+==============================
+ternaries and quotes
+==============================
+
+a ? b : c
+a ? :b : :c
+a ? b : c ? d : e
+a ? (b : c) : d
+a ? x[1:2] : y
+a ?
+  b :
+  c
+1 : n
+f(:, 1)
+f(:a, b)
+
+---
+
+(source_file
+  (ternary_expression (identifier) (identifier) (identifier))
+  (ternary_expression
+    (identifier)
+    (quote_expression (identifier))
+    (quote_expression (identifier)))
+  (ternary_expression
+    (identifier)
+    (identifier)
+    (ternary_expression (identifier) (identifier) (identifier)))
+  (ternary_expression
+    (identifier)
+    (parenthesized_expression
+      (range_expression (identifier) (identifier)))
+    (identifier))
+  (ternary_expression
+    (identifier)
+    (index_expression
+      (identifier)
+      (vector_expression
+        (range_expression (integer_literal) (integer_literal))))
+    (identifier))
+  (ternary_expression (identifier) (identifier) (identifier))
+  (range_expression (integer_literal) (identifier))
+  (call_expression
+    (identifier)
+    (argument_list (operator) (integer_literal)))
+  (call_expression
+    (identifier)
+    (argument_list (quote_expression (identifier)) (identifier))))
+
+==============================
+operators as values
+==============================
+
+map(-, xs)
+reduce(+, xs)
+f = -
+(+)(a, b)
+!isa(a, b)
+return isa(a, b)
+
+---
+
+(source_file
+  (call_expression
+    (identifier)
+    (argument_list (operator) (identifier)))
+  (call_expression
+    (identifier)
+    (argument_list (operator) (identifier)))
+  (assignment (identifier) (operator) (operator))
+  (call_expression
+    (parenthesized_expression (operator))
+    (argument_list (identifier) (identifier)))
+  (unary_expression
+    (operator)
+    (call_expression
+      (identifier)
+      (argument_list (identifier) (identifier))))
+  (return_statement
+    (call_expression
+      (identifier)
+      (argument_list (identifier) (identifier)))))
+
+==============================
+operator precedence
+==============================
+
+a && b && c
+a || b && c
+2x^2
+2√x
+-x^2
+x::T where T
+a <: T where T
+T where A <: T <: B
+a, b = b, a
+a, = f()
+x +ₚ y
+
+---
+
+(source_file
+  (binary_expression
+    (identifier)
+    (operator)
+    (binary_expression (identifier) (operator) (identifier)))
+  (binary_expression
+    (identifier)
+    (operator)
+    (binary_expression (identifier) (operator) (identifier)))
+  (juxtaposition_expression
+    (integer_literal)
+    (binary_expression (identifier) (operator) (integer_literal)))
+  (juxtaposition_expression
+    (integer_literal)
+    (unary_expression (operator) (identifier)))
+  (unary_expression
+    (operator)
+    (binary_expression (identifier) (operator) (integer_literal)))
+  (typed_expression
+    (identifier)
+    (where_expression (identifier) (identifier)))
+  (binary_expression
+    (identifier)
+    (operator)
+    (where_expression (identifier) (identifier)))
+  (where_expression
+    (identifier)
+    (binary_expression
+      (identifier)
+      (operator)
+      (binary_expression (identifier) (operator) (identifier))))
+  (assignment
+    (open_tuple (identifier) (identifier))
+    (operator)
+    (open_tuple (identifier) (identifier)))
+  (assignment
+    (open_tuple (identifier))
+    (operator)
+    (call_expression (identifier) (argument_list)))
+  (binary_expression (identifier) (operator) (identifier)))
+
+==============================
+tuples in definitions
+==============================
+
+π, const pi = π
+f(x)::T where T = x
+function f(x)::T where T
+end
+macro m(x) :(x) end
+
+---
+
+(source_file
+  (open_tuple
+    (identifier)
+    (const_statement
+      (assignment (identifier) (operator) (identifier))))
+  (assignment
+    (typed_expression
+      (call_expression
+        (identifier)
+        (argument_list (identifier)))
+      (where_expression (identifier) (identifier)))
+    (operator)
+    (identifier))
+  (function_definition
+    (signature
+      (where_expression
+        (typed_expression
+          (call_expression
+            (identifier)
+            (argument_list (identifier)))
+          (identifier))
+        (identifier))))
+  (macro_definition
+    (signature
+      (call_expression (identifier) (argument_list (identifier))))
+    (block
+      (quote_expression (parenthesized_expression (identifier))))))
+
+==============================
+unclosed brackets in a block
+==============================
+
+function f(a)
+    x = foo(a
+    y = 1
+end
+
+function g(b)
+    x = [a,
+end
+
+g(1)
+
+---
+
+(source_file
+  (function_definition
+    (signature
+      (call_expression (identifier) (argument_list (identifier))))
+    (block
+      (assignment
+        (identifier)
+        (operator)
+        (call_expression
+          (identifier)
+          (argument_list (identifier))))
+      (assignment (identifier) (operator) (integer_literal))))
+  (function_definition
+    (signature
+      (call_expression (identifier) (argument_list (identifier))))
+    (block
+      (assignment
+        (identifier)
+        (operator)
+        (vector_expression (identifier)))))
+  (call_expression (identifier) (argument_list (integer_literal))))

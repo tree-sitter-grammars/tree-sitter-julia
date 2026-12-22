@@ -205,7 +205,7 @@ unary operators
   (binary_expression
     (unary_expression (operator) (identifier))
     (operator)
-    (call_expression (operator) (argument_list (identifier))))
+    (unary_expression (operator) (parenthesized_expression (identifier))))
   (binary_expression
     (integer_literal)
     (operator)

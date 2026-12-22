@@ -358,6 +358,7 @@
     (function_definition)
     (macro_definition)
     (module_definition)
+    (open_tuple)
     (struct_definition)
   ])
 
@@ -367,6 +368,7 @@
   [
     (identifier)
     (call_expression)
+    (unary_expression)
   ])
 
 [
