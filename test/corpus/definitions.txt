@@ -280,6 +280,20 @@ end
           (typed_expression (identifier) (identifier)))
         (argument_list)))))
 
+==============================
+function definitions without methods
+==============================
+
+function foo end
+function ⊇ end
+function $f end
+
+---
+
+(source_file
+  (function_definition (signature (identifier)))
+  (function_definition (signature (operator)))
+  (function_definition (signature (interpolation_expression (identifier)))))
 
 ==============================
 short function definitions

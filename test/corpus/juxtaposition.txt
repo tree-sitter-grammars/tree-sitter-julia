@@ -1,0 +1,71 @@
+===============================
+juxtaposition after closing brackets
+===============================
+
+(a.b)u"K"
+foo()u"m"
+x[1]u"m"
+(n+1)ε
+[(a) b]
+@m (a) b
+f(x)in y
+
+---
+
+(source_file
+  (juxtaposition_expression
+    (parenthesized_expression (field_expression (identifier) (identifier)))
+    (prefixed_string_literal (identifier) (content)))
+  (juxtaposition_expression
+    (call_expression (identifier) (argument_list))
+    (prefixed_string_literal (identifier) (content)))
+  (juxtaposition_expression
+    (index_expression (identifier) (vector_expression (integer_literal)))
+    (prefixed_string_literal (identifier) (content)))
+  (juxtaposition_expression
+    (parenthesized_expression (binary_expression (identifier) (operator) (integer_literal)))
+    (identifier))
+  (matrix_expression (matrix_row (parenthesized_expression (identifier)) (identifier)))
+  (macrocall_expression
+    (macro_identifier (identifier))
+    (macro_argument_list (parenthesized_expression (identifier)) (identifier)))
+  (binary_expression (call_expression (identifier) (argument_list (identifier))) (operator) (identifier)))
+
+===============================
+chained juxtaposition
+===============================
+
+2(a)u"K"
+2f(x)u"m"
+2x[1]u"m"
+2.5(a + b)u"K"
+2a.b(c)u"m"
+(a)f(x)u"m"
+
+---
+
+(source_file
+  (juxtaposition_expression
+    (juxtaposition_expression (integer_literal) (parenthesized_expression (identifier)))
+    (prefixed_string_literal (identifier) (content)))
+  (juxtaposition_expression
+    (juxtaposition_expression (integer_literal) (call_expression (identifier) (argument_list (identifier))))
+    (prefixed_string_literal (identifier) (content)))
+  (juxtaposition_expression
+    (juxtaposition_expression (integer_literal) (index_expression (identifier) (vector_expression (integer_literal))))
+    (prefixed_string_literal (identifier) (content)))
+  (juxtaposition_expression
+    (juxtaposition_expression
+      (float_literal)
+      (parenthesized_expression (binary_expression (identifier) (operator) (identifier))))
+    (prefixed_string_literal (identifier) (content)))
+  (juxtaposition_expression
+    (juxtaposition_expression
+      (integer_literal)
+      (call_expression (field_expression (identifier) (identifier)) (argument_list (identifier))))
+    (prefixed_string_literal (identifier) (content)))
+  (juxtaposition_expression
+    (juxtaposition_expression
+      (parenthesized_expression (identifier))
+      (call_expression (identifier) (argument_list (identifier))))
+    (prefixed_string_literal (identifier) (content))))
