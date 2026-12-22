@@ -424,6 +424,43 @@ quote expressions
     (operator)))
 
 ==============================
+quoted word operators
+==============================
+
+:where
+:in
+:isa
+x = :where
+x === :in || x === :isa
+f(:where, :in)
+
+---
+
+(source_file
+  (quote_expression (identifier))
+  (quote_expression (identifier))
+  (quote_expression (identifier))
+  (assignment
+    (identifier)
+    (operator)
+    (quote_expression (identifier)))
+  (binary_expression
+    (binary_expression
+      (identifier)
+      (operator)
+      (quote_expression (identifier)))
+    (operator)
+    (binary_expression
+      (identifier)
+      (operator)
+      (quote_expression (identifier))))
+  (call_expression
+    (identifier)
+    (argument_list
+      (quote_expression (identifier))
+      (quote_expression (identifier)))))
+
+==============================
 interpolation expressions
 ==============================
 
@@ -680,3 +717,64 @@ a -> a = 2, 3
         (operator)
         (integer_literal)))
     (integer_literal)))
+
+==============================
+parenthesized arrow function parameters
+==============================
+
+(x) -> x
+(x=1;y=2)->(x,y)
+function (x) x end
+
+---
+
+(source_file
+  (arrow_function_expression
+    (argument_list (identifier))
+    (identifier))
+  (arrow_function_expression
+    (argument_list
+      (assignment (identifier) (operator) (integer_literal))
+      (assignment (identifier) (operator) (integer_literal)))
+    (tuple_expression (identifier) (identifier)))
+  (function_definition
+    (signature (argument_list (identifier)))
+    (block (identifier))))
+
+==============================
+parentheses and tuples
+==============================
+
+(a)
+(a; b)
+(a; b;)
+(a,)
+(a, b)
+(; a, b)
+()
+2.0/(a*b)
+c-2*(a-b)
+
+---
+
+(source_file
+  (parenthesized_expression (identifier))
+  (parenthesized_expression (identifier) (identifier))
+  (parenthesized_expression (identifier) (identifier))
+  (tuple_expression (identifier))
+  (tuple_expression (identifier) (identifier))
+  (tuple_expression (identifier) (identifier))
+  (tuple_expression)
+  (binary_expression
+    (float_literal)
+    (operator)
+    (parenthesized_expression
+      (binary_expression (identifier) (operator) (identifier))))
+  (binary_expression
+    (identifier)
+    (operator)
+    (binary_expression
+      (integer_literal)
+      (operator)
+      (parenthesized_expression
+        (binary_expression (identifier) (operator) (identifier))))))

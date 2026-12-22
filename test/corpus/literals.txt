@@ -89,6 +89,22 @@ character literals
   (character_literal)
   (character_literal))
 
+==============================
+character literals with short and long escapes
+==============================
+
+'\x7'
+'\x7f'
+'\u3b1'
+'\U0001d6a5'
+
+---
+
+(source_file
+  (character_literal)
+  (character_literal)
+  (character_literal)
+  (character_literal))
 
 ==============================
 string literals
@@ -131,6 +147,22 @@ band = "Interpol"
         (string_interpolation
           (string_literal (content)))))))
 
+==============================
+string escape sequence lengths
+==============================
+
+"\x0"
+"\x414"
+"\u22121"
+"\U0001d6a5b"
+
+---
+
+(source_file
+  (string_literal (escape_sequence))
+  (string_literal (escape_sequence) (content))
+  (string_literal (escape_sequence) (content))
+  (string_literal (escape_sequence) (content)))
 
 ==============================
 command string literals

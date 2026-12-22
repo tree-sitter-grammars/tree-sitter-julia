@@ -95,9 +95,10 @@ const ESCAPE_SEQUENCE = token(seq(
   '\\',
   choice(
     /[^uUx0-7]/,
-    /[uU][0-9a-fA-F]{1,6}/, // unicode codepoints
+    /u[0-9a-fA-F]{1,4}/,
+    /U[0-9a-fA-F]{1,8}/,
     /[0-7]{1,3}/,
-    /x[0-9a-fA-F]{2}/,
+    /x[0-9a-fA-F]{1,2}/,
   ),
 ));
 
@@ -127,6 +128,9 @@ const KEYWORDS = choice(
   'global',
   'local',
   'end',
+  'where',
+  'in',
+  'isa',
 );
 
 export default grammar({
@@ -137,8 +141,6 @@ export default grammar({
   inline: $ => [
     $._block_form,
     $._terminator,
-    $._definition,
-    $._statement,
     $._operation,
   ],
 
@@ -159,13 +161,13 @@ export default grammar({
     $._content_str_3_raw,
     $._end_cmd,
     $._end_str,
+    $._immediate_juxtaposition,
   ],
 
   conflicts: $ => [
     [$.juxtaposition_expression, $._primary_expression], // adjoint
     [$.juxtaposition_expression, $._expression],
     [$.matrix_row, $.comprehension_expression], // Comprehensions with newlines
-    [$.parenthesized_expression, $.tuple_expression],
   ],
 
   supertypes: $ => [
@@ -297,8 +299,11 @@ export default grammar({
 
     signature: $ => prec(PREC.stmt, choice(
       $.identifier, // zero-method definition
+      $.operator,
+      $.interpolation_expression,
       $.call_expression,
       alias($.tuple_expression, $.argument_list), // anonymous function
+      alias($.parenthesized_expression, $.argument_list),
       $.typed_expression,
       $.where_expression,
     )),
@@ -568,6 +573,7 @@ export default grammar({
       choice(
         $.identifier,
         $.tuple_expression,
+        alias($.parenthesized_expression, $.tuple_expression),
         $.typed_expression,
         $.interpolation_expression,
       ),
@@ -592,22 +598,24 @@ export default grammar({
       ']',
     ),
 
-    parenthesized_expression: $ => prec.dynamic(1, parenthesize(
-      sep1($._semicolon, choice(
-        $._bracket_form,
-        $.generator,
-      )),
-      optional($._semicolon),
-    )),
+    _paren_item: $ => choice($._bracket_form, $.generator),
 
-    tuple_expression: $ => parenthesize(
+    _paren_block: $ => seq(sep1($._semicolon, $._paren_item), optional($._semicolon)),
+
+    parenthesized_expression: $ => prec.dynamic(1, parenthesize($._paren_block)),
+
+    tuple_expression: $ => parenthesize(optional(choice(
+      $._semicolon,
+      seq($._semicolon, $._item_list),
+      seq($._paren_block, ',', optional($._item_list)),
+    ))),
+
+    argument_list: $ => parenthesize(
       optional($._semicolon),
-      sep(choice(',', $._semicolon), choice(
-        $._bracket_form,
-        $.generator,
-      )),
-      optional(','),
+      optional(choice($._item_list, ',')),
     ),
+
+    _item_list: $ => seq(sep1(choice(',', $._semicolon), $._paren_item), optional(',')),
 
     curly_expression: $ => seq(
       '{',
@@ -647,7 +655,7 @@ export default grammar({
     call_expression: $ => seq(
       choice($._primary_expression, $.operator),
       $._immediate_paren,
-      alias($.tuple_expression, $.argument_list),
+      $.argument_list,
       optional($.do_clause),
     ),
 
@@ -655,7 +663,7 @@ export default grammar({
       $._primary_expression,
       token.immediate('.'),
       $._immediate_paren,
-      alias($.tuple_expression, $.argument_list),
+      $.argument_list,
       optional($.do_clause),
     ),
 
@@ -677,7 +685,7 @@ export default grammar({
         seq($._immediate_bracket, $._array),
         seq(
           $._immediate_paren,
-          alias($.tuple_expression, $.argument_list),
+          $.argument_list,
           optional($.do_clause)
         ),
       ),
@@ -828,19 +836,33 @@ export default grammar({
       choice(
         $.identifier,
         alias($.tuple_expression, $.argument_list),
+        alias($.parenthesized_expression, $.argument_list),
         $.typed_expression,
       ),
       '->',
       $._bracket_form,
     )),
 
-    juxtaposition_expression: $ => prec.left(seq(
-      choice(
-        $.integer_literal,
-        $.float_literal,
-        $.adjoint_expression,
+    juxtaposition_expression: $ => prec.left(choice(
+      seq(
+        choice(
+          $.integer_literal,
+          $.float_literal,
+          $.adjoint_expression,
+        ),
+        $._primary_expression,
       ),
-      $._primary_expression,
+      // Closing brackets directly followed by an identifier or prefixed string
+      seq(
+        choice(
+          $.parenthesized_expression,
+          $.call_expression,
+          $.index_expression,
+          $.juxtaposition_expression, // 2(a)u"m"
+        ),
+        $._immediate_juxtaposition,
+        $._primary_expression,
+      ),
     )),
 
     compound_assignment_expression: $ => prec.right(PREC.assign, seq(
