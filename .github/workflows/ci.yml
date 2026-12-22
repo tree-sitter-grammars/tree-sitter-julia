@@ -43,6 +43,9 @@ jobs:
         with:
           install-lib: false
 
+      - name: Generate parser
+        run: tree-sitter generate
+
       - name: Build parser
         run: tree-sitter build
 
