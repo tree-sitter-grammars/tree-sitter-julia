@@ -16,6 +16,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+      - name: Set up tree-sitter
+        uses: tree-sitter/setup-action@v2
+        with:
+          install-lib: false
+      - name: Generate parser
+        run: tree-sitter generate
       # fuzz-action builds its dictionary with `iconv -c`, which exits with an error
       # if a token (e.g. "∈") has no ASCII equivalent. Skip non-ASCII tokens instead.
       - name: Work around iconv failure

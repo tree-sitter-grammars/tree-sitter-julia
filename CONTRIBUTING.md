@@ -27,6 +27,8 @@ For example, Neovim has the [`:InspectTree`](https://neovim.io/doc/user/treesitt
 
 tree-sitter-julia follows the usual structure of a tree-sitter project.
 - To get started, you should read the [Creating Parsers](https://tree-sitter.github.io/tree-sitter/creating-parsers) section of the tree-sitter docs.
+- The generated `src/parser.c` is not part of the repository, so run `tree-sitter generate` before building the parser.
+  If you change the grammar, commit the updated `src/grammar.json` and `src/node-types.json`.
 - Every bug fix or new feature should include tests. This helps us document supported syntax, check edge cases, and avoid regressions.
 - Note that the grammar is mostly done feature-wise, but optimizations in build size and compilation speed are very welcome.
 
@@ -53,15 +55,18 @@ The Julia queries used in Neovim are in the nvim-treesitter repository:
 - [CONTRIBUTING.md](https://github.com/nvim-treesitter/nvim-treesitter/blob/master/CONTRIBUTING.md)
 
 If you want to use your locally built Julia parser in Neovim, you can copy the following snippet
-to your configuration _before_ you call `require('nvim-treesitter.configs').setup`.
+to your configuration and run `:TSInstall! julia`.
 
 ```lua
-require("nvim-treesitter.parsers").get_parser_configs().julia = {
-  install_info = {
-    url = "~/path/to/your/fork/of/tree-sitter-julia/",
-    files = { "src/parser.c", "src/scanner.c" },
-  }
-}
+vim.api.nvim_create_autocmd("User", {
+  pattern = "TSUpdate",
+  callback = function()
+    require("nvim-treesitter.parsers").julia.install_info = {
+      path = "~/path/to/your/fork/of/tree-sitter-julia",
+      generate = true,
+    }
+  end,
+})
 ```
 
 You'll have to modify the tree-sitter queries according to the changes you've made in the grammar,

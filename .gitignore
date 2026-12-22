@@ -39,6 +39,9 @@ zig-out/
 # Example dirs
 /examples/*/
 
+# Generated parser
+/src/parser.c
+
 # Grammar volatiles
 *.wasm
 *.obj
