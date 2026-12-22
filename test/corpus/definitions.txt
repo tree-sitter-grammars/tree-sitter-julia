@@ -633,16 +633,16 @@ Base.show(io::IO, ::MIME"text/plain", m::Method; kwargs...) = show_method(io, m,
       (call_expression
         (identifier)
         (argument_list
-          (where_expression
-            (typed_expression
-              (identifier)
+          (typed_expression
+            (identifier)
+            (where_expression
               (parametrized_type_expression
                 (identifier)
-                (curly_expression (identifier))))
-            (binary_expression
-              (identifier)
-              (operator)
-              (identifier))))))
+                (curly_expression (identifier)))
+              (binary_expression
+                (identifier)
+                (operator)
+                (identifier)))))))
     (block
       (call_expression (identifier) (argument_list (identifier)))))
 

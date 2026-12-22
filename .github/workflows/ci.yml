@@ -46,6 +46,13 @@ jobs:
       - name: Generate parser
         run: tree-sitter generate
 
+      # See "Follow sets" in grammar.js
+      - name: Check number of parse states
+        run: |
+          count=$(awk '/#define STATE_COUNT/ { print $3 }' src/parser.c)
+          echo "$count states"
+          test "$count" -le 1500
+
       - name: Build parser
         run: tree-sitter build
 
