@@ -539,3 +539,382 @@ g(1)
         (operator)
         (vector_expression (identifier)))))
   (call_expression (identifier) (argument_list (integer_literal))))
+
+==============================
+unexpected keywords
+==============================
+
+x else
+
+---
+
+(source_file
+  (identifier)
+  (ERROR))
+
+==============================
+unexpected keywords in brackets
+==============================
+
+[a catch]
+
+---
+
+(source_file
+  (vector_expression
+    (identifier)
+    (ERROR)))
+
+==============================
+statements and generators in arrays
+==============================
+
+[a
+ if b
+     c
+ end
+ d]
+
+[a
+ for a in b
+ if c]
+
+T[a
+  # comment
+  for a in b if c
+  for d in e]
+
+---
+
+(source_file
+  (matrix_expression
+    (matrix_row
+      (identifier))
+    (matrix_row
+      (if_statement
+        (identifier)
+        (block
+          (identifier))))
+    (matrix_row
+      (identifier)))
+  (comprehension_expression
+    (identifier)
+    (for_clause
+      (for_binding
+        (identifier)
+        (operator)
+        (identifier)))
+    (if_clause
+      (identifier)))
+  (index_expression
+    (identifier)
+    (comprehension_expression
+      (identifier)
+      (line_comment)
+      (for_clause
+        (for_binding
+          (identifier)
+          (operator)
+          (identifier)))
+      (if_clause
+        (identifier))
+      (for_clause
+        (for_binding
+          (identifier)
+          (operator)
+          (identifier))))))
+
+==============================
+quoted blocks in indices
+==============================
+
+T[:(begin a end), end]
+
+T[:(a[begin]; begin b end)]
+
+---
+
+(source_file
+  (index_expression
+    (identifier)
+    (vector_expression
+      (quote_expression
+        (parenthesized_expression
+          (compound_statement
+            (block
+              (identifier)))))
+      (identifier)))
+  (index_expression
+    (identifier)
+    (vector_expression
+      (quote_expression
+        (parenthesized_expression
+          (index_expression
+            (identifier)
+            (vector_expression
+              (identifier)))
+          (compound_statement
+            (block
+              (identifier))))))))
+
+==============================
+keywords as names
+==============================
+
+x.end
+
+x.else = y.catch
+
+[x.if for x in y]
+
+@else x
+
+---
+
+(source_file
+  (field_expression
+    (identifier)
+    (identifier))
+  (assignment
+    (field_expression
+      (identifier)
+      (identifier))
+    (operator)
+    (field_expression
+      (identifier)
+      (identifier)))
+  (comprehension_expression
+    (field_expression
+      (identifier)
+      (identifier))
+    (for_clause
+      (for_binding
+        (identifier)
+        (operator)
+        (identifier))))
+  (macrocall_expression
+    (macro_identifier
+      (identifier))
+    (macro_argument_list
+      (identifier))))
+
+==============================
+unclosed indices
+==============================
+
+function f(a)
+    a[1
+    b
+end
+
+function g(a)
+    a[1, end
+end
+
+g(1)
+
+---
+
+(source_file
+  (function_definition
+    (signature
+      (call_expression
+        (identifier)
+        (argument_list
+          (identifier))))
+    (block
+      (index_expression
+        (identifier)
+        (matrix_expression
+          (matrix_row
+            (integer_literal))
+          (matrix_row
+            (identifier))))))
+  (function_definition
+    (signature
+      (call_expression
+        (identifier)
+        (argument_list
+          (identifier))))
+    (block
+      (index_expression
+        (identifier)
+        (vector_expression
+          (integer_literal)
+          (ERROR
+            (identifier))))))
+  (call_expression
+    (identifier)
+    (argument_list
+      (integer_literal))))
+
+==============================
+unclosed generators
+==============================
+
+function f(a)
+    x = [b for b in a
+    y = 1
+end
+
+g(1)
+
+---
+
+(source_file
+  (function_definition
+    (signature
+      (call_expression
+        (identifier)
+        (argument_list
+          (identifier))))
+    (block
+      (assignment
+        (identifier)
+        (operator)
+        (comprehension_expression
+          (identifier)
+          (for_clause
+            (for_binding
+              (identifier)
+              (operator)
+              (identifier)))))
+      (assignment
+        (identifier)
+        (operator)
+        (integer_literal))))
+  (call_expression
+    (identifier)
+    (argument_list
+      (integer_literal))))
+
+==============================
+incomplete ternaries
+==============================
+
+function f(a)
+    a ? b
+    c
+end
+
+(a ? b)
+
+---
+
+(source_file
+  (function_definition
+    (signature
+      (call_expression
+        (identifier)
+        (argument_list
+          (identifier))))
+    (block
+      (ternary_expression
+        (identifier)
+        (identifier))
+      (identifier)))
+  (parenthesized_expression
+    (ternary_expression
+      (identifier)
+      (identifier))))
+
+==============================
+incomplete expressions before the end of a block
+==============================
+
+function f(a)
+    f(a +
+end
+
+if a
+    b &&
+else
+    c
+end
+
+---
+
+(source_file
+  (function_definition
+    (signature
+      (call_expression
+        (identifier)
+        (argument_list
+          (identifier))))
+    (block
+      (call_expression
+        (identifier)
+        (argument_list
+          (identifier)
+          (ERROR)))))
+  (if_statement
+    (identifier)
+    (block
+      (identifier)
+      (ERROR))
+    (else_clause
+      (block
+        (identifier)))))
+
+==============================
+unclosed blocks in brackets
+==============================
+
+f(begin a)
+
+[if a; b]
+
+g(1)
+
+---
+
+(source_file
+  (call_expression
+    (identifier)
+    (argument_list
+      (compound_statement
+        (block
+          (identifier)))))
+  (vector_expression
+    (if_statement
+      (identifier)
+      (block
+        (identifier))))
+  (call_expression
+    (identifier)
+    (argument_list
+      (integer_literal))))
+
+==============================
+mismatched brackets
+==============================
+
+f(a[1), b
+
+f(A{b)
+
+g(1)
+
+---
+
+(source_file
+  (open_tuple
+    (call_expression
+      (identifier)
+      (argument_list
+        (index_expression
+          (identifier)
+          (vector_expression
+            (integer_literal)))))
+    (identifier))
+  (call_expression
+    (identifier)
+    (argument_list
+      (parametrized_type_expression
+        (identifier)
+        (curly_expression
+          (identifier)))))
+  (call_expression
+    (identifier)
+    (argument_list
+      (integer_literal))))

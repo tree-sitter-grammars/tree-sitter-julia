@@ -23,6 +23,7 @@ enum TokenType {
     BLOCK_START,
     SIGNATURE_START,
     TERNARY_START,
+    GENERATOR_START,
     MACRO_START,
     MACRO_END,
     JUXTAPOSE,
@@ -50,11 +51,14 @@ typedef enum {
     SQUARE,        // [ of an array
     INDEX,         // [ after an expression
     CURLY,         // {
+    QUOTE,         // ( of a quote in an index, where `begin` and `end` are keywords again
     BLOCK,         // up to `end`. Only tracked inside of other contexts
     TERNARY,       // between ? and :
     MACRO,         // arguments of a macro call without parentheses
     SIGNATURE,     // of a function or macro, up to the body
+    GENERATOR,     // after `for`, up to the closing bracket
     LITERAL_INDEX, // right before the [ in `2[1]`
+    QUOTE_START,   // right before the ( of a QUOTE
 } Context;
 
 typedef struct {
@@ -108,20 +112,33 @@ static inline void pop(Scanner *s) {
 // The innermost bracket or block
 static Context enclosing(const Scanner *s) {
     for (unsigned i = s->len; i > 0; i--) {
-        if (s->stack[i - 1] != MACRO && s->stack[i - 1] != TERNARY && s->stack[i - 1] != SIGNATURE) {
-            return s->stack[i - 1];
+        Context c = s->stack[i - 1];
+        if (c != MACRO && c != TERNARY && c != SIGNATURE && c != GENERATOR) {
+            return c == QUOTE ? PAREN : c;
         }
     }
     return NONE;
 }
 
-static inline bool is_bracket(Context c) { return c == PAREN || c == SQUARE || c == INDEX || c == CURLY; }
+static inline bool is_bracket(Context c) {
+    return c == PAREN || c == QUOTE || c == SQUARE || c == INDEX || c == CURLY;
+}
+
+// Whether `if` is a filter, and newlines don't separate rows
+static bool in_generator(const Scanner *s) {
+    for (unsigned i = s->len; i > 0 && !is_bracket(s->stack[i - 1]) && s->stack[i - 1] != BLOCK; i--) {
+        if (s->stack[i - 1] == GENERATOR) {
+            return true;
+        }
+    }
+    return false;
+}
 
 // Whether `begin` and `end` are indices
 static bool in_index(const Scanner *s) {
     for (unsigned i = s->len; i > 0; i--) {
         Context c = s->stack[i - 1];
-        if (c == INDEX || c == BLOCK) {
+        if (c == INDEX || c == BLOCK || c == QUOTE) {
             return c == INDEX;
         }
     }
@@ -308,6 +325,9 @@ static bool open_bracket(Scanner *s, TSLexer *lexer, enum TokenType token, Conte
     if (top(s) == LITERAL_INDEX) {
         pop(s);
         context = INDEX;
+    } else if (top(s) == QUOTE_START) {
+        pop(s);
+        context = QUOTE;
     }
     advance(lexer);
     lexer->mark_end(lexer);
@@ -315,18 +335,42 @@ static bool open_bracket(Scanner *s, TSLexer *lexer, enum TokenType token, Conte
     return emit(lexer, token);
 }
 
-static bool close_bracket(Scanner *s, TSLexer *lexer, int32_t c) {
-    // Drop anything left open inside of the matching bracket
-    for (unsigned i = s->len; i > 0; i--) {
-        Context open = s->stack[i - 1];
-        if (c == ')' ? open == PAREN : c == ']' ? (open == SQUARE || open == INDEX) : open == CURLY) {
-            s->len = i - 1;
-            advance(lexer);
-            lexer->mark_end(lexer);
+// Close a bracket or ternary without its closing token
+static bool close_unclosed(Scanner *s, TSLexer *lexer) {
+    if (top(s) == GENERATOR) {
+        pop(s);
+    }
+    pop(s);
+    return emit(lexer, CLOSE);
+}
+
+static bool close_bracket(Scanner *s, TSLexer *lexer, const bool *valid, int32_t c) {
+    unsigned match = s->len;
+    while (match > 0) {
+        Context open = s->stack[match - 1];
+        if (c == ')' ? (open == PAREN || open == QUOTE) : c == ']' ? (open == SQUARE || open == INDEX) : open == CURLY) {
+            break;
+        }
+        match--;
+    }
+    if (match == 0) {
+        return false;
+    }
+    // Close anything left open inside of the matching bracket, since the parser can't tell brackets apart
+    while (s->len > match) {
+        Context open = top(s);
+        pop(s);
+        if (open == BLOCK && valid[END]) {
+            return emit(lexer, END);
+        }
+        if (is_bracket(open) || (open == TERNARY && valid[TERNARY_COLON])) {
             return emit(lexer, CLOSE);
         }
     }
-    return false;
+    pop(s);
+    advance(lexer);
+    lexer->mark_end(lexer);
+    return emit(lexer, CLOSE);
 }
 
 static bool end_block(Scanner *s, TSLexer *lexer, const bool *valid) {
@@ -335,9 +379,8 @@ static bool end_block(Scanner *s, TSLexer *lexer, const bool *valid) {
         if (top(s) == MACRO && valid[MACRO_END]) {
             return end_macro(s, lexer);
         }
-        if (is_bracket(top(s)) && valid[CLOSE]) {
-            pop(s);
-            return emit(lexer, CLOSE);
+        if ((is_bracket(top(s)) || top(s) == GENERATOR) && valid[CLOSE]) {
+            return close_unclosed(s, lexer);
         }
         pop(s);
     }
@@ -359,8 +402,8 @@ static bool scan_operator_value(const Scanner *s, TSLexer *lexer) {
             return false;
         }
         advance(lexer);
-    } else if (!(is_unary(op) || (is_unary_and_binary(op) && op != '&' && op != '$')) || c == '=' ||
-               (c == op && (c == '+' || c == '-')) || (op == '-' && c == '>')) {
+    } else if (!(is_unary(op) || (is_unary_and_binary(op) && op != '$')) || c == '=' ||
+               (c == op && (c == '+' || c == '-' || c == '&')) || (op == '-' && c == '>')) {
         return false; // another operator, like `!=` or `->`
     }
     while (!lexer->eof(lexer) && is_space(lexer->lookahead) && lexer->lookahead != '\n') {
@@ -427,7 +470,7 @@ static bool scan_recovery(Scanner *s, TSLexer *lexer, const bool *valid) {
         case ')':
         case ']':
         case '}':
-            return close_bracket(s, lexer, c);
+            return close_bracket(s, lexer, valid, c);
         case 'e':
             if (scan_word(lexer) == WORD_END && (newline || !in_index(s))) {
                 return end_block(s, lexer, valid);
@@ -438,12 +481,32 @@ static bool scan_recovery(Scanner *s, TSLexer *lexer, const bool *valid) {
     }
 }
 
+static void skip_line_space(TSLexer *lexer) {
+    while (is_space(lexer->lookahead) && lexer->lookahead != '\n' && !lexer->eof(lexer)) {
+        advance(lexer);
+    }
+}
+
+// After `end` at the start of a line in an index: whether it ends a block, so that the bracket was never closed
+static bool scan_is_block_end(TSLexer *lexer) {
+    skip_line_space(lexer);
+    if (lexer->lookahead != '\n' && lexer->lookahead != '#' && !lexer->eof(lexer)) {
+        return false;
+    }
+    while (is_space(lexer->lookahead) && !lexer->eof(lexer)) {
+        advance(lexer);
+    }
+    int32_t c = lexer->lookahead;
+    return c != ')' && c != ']' && c != '}' && c != ',';
+}
+
 // Where the scanner is, after skipping whitespace
 typedef struct {
     bool after;           // an expression can end here
     bool before;          // an expression can start here
     bool space;           // there was whitespace
     bool newline;         // there was a newline
+    unsigned skipped;     // amount of whitespace since then
     bool in_macro;        // the arguments of a macro call can end here
     bool separated;       // whitespace can separate two expressions here
     bool space_sensitive; // `a -b` are two expressions
@@ -460,8 +523,9 @@ static bool emit_separator(Scanner *s, TSLexer *lexer, const bool *valid) {
     return emit(lexer, SEPARATOR);
 }
 
-// Whether the next line continues the row of an array. If `moved` is set, no other token can be scanned.
-static bool scan_row_continuation(TSLexer *lexer, bool *moved) {
+// Whether the next line continues the row of an array. If `moved` is set, no other token can be scanned, except
+// for the start of a `generator`.
+static bool scan_row_continuation(TSLexer *lexer, bool *moved, bool *generator) {
     for (;;) {
         while (is_space(lexer->lookahead) && !lexer->eof(lexer)) {
             skip(lexer);
@@ -475,9 +539,10 @@ static bool scan_row_continuation(TSLexer *lexer, bool *moved) {
         }
     }
     int32_t c = lexer->lookahead;
-    if (c == 'f' || c == 'i') {
+    if (c == 'f' && scan_word(lexer) == WORD_GENERATOR) {
+        *generator = !*moved; // comments come first
         *moved = true;
-        return scan_word(lexer) == WORD_GENERATOR;
+        return true;
     }
     return c == ']' || c == ',' || lexer->eof(lexer);
 }
@@ -500,27 +565,66 @@ static bool scan_before_comment(Scanner *s, TSLexer *lexer, const bool *valid, c
     return p->in_macro && context != PAREN && context != CURLY && lexer->lookahead != '=' && end_macro(s, lexer);
 }
 
+// Whether the clause keyword or `end` that was just scanned starts a line. This matters if the newline was a token.
+static bool is_first_word(TSLexer *lexer, const Position *p, Word word, int32_t first) {
+    unsigned length = lexer->get_column(lexer) - p->skipped;
+    if (word == WORD_END) {
+        return length == strlen("end");
+    }
+    switch (first) {
+        case 'c':
+            return length == strlen("catch");
+        case 'f':
+            return length == strlen("finally");
+        default:
+            return length == strlen("else") || length == strlen("elseif");
+    }
+}
+
 static bool scan_before_word(Scanner *s, TSLexer *lexer, const bool *valid, const Position *p, bool unclosed) {
     if (p->after && p->before && valid[SEPARATOR] && lexer->lookahead == 'i') {
         // `return isa(a, b)`
         return scan_word(lexer) == WORD_INFIX && (lexer->lookahead == '(' || lexer->lookahead == '\n') &&
                emit(lexer, SEPARATOR);
     }
-    bool closes = lexer->lookahead == 'e' && valid[CLOSE] && is_bracket(top(s)); // `end` in an unclosed bracket
-    if (!p->separated && !valid[END] && !p->in_macro && !unclosed && !closes) {
+    int32_t first = lexer->lookahead;
+    bool in_bracket = is_bracket(top(s)) || top(s) == TERNARY || top(s) == GENERATOR;
+    bool generator = first == 'f' && valid[GENERATOR_START] && !valid[MACRO_START] && p->after && !p->before &&
+                     top(s) != SIGNATURE && is_bracket(enclosing(s));
+    bool closes = (first == 'e' || first == 'c' || first == 'f') && in_bracket; // unclosed, before `end` or `else`
+    // Keywords are names after a dot (`x.end`), where brackets aren't valid
+    if (p->before && !valid[LBRACKET]) {
         return false;
     }
-    switch (scan_word(lexer)) {
+    // `x = end`: the expression is incomplete, since `end` is never a name outside of indices
+    bool incomplete = first == 'e' && p->before;
+    if (!p->separated && !valid[END] && !p->in_macro && !unclosed && !closes && !incomplete && !generator) {
+        return false;
+    }
+    Word word = scan_word(lexer);
+    if (word == WORD_END || word == WORD_CLAUSE) {
+        if (p->in_macro) {
+            return end_macro(s, lexer);
+        }
+        if (in_bracket && (p->before || p->after)) {
+            // Only close brackets if this starts or ends a line
+            bool starts_line = p->newline || (is_space(lexer->lookahead) && is_first_word(lexer, p, word, first));
+            if (word == WORD_CLAUSE ? starts_line
+                : in_index(s)       ? starts_line && scan_is_block_end(lexer)
+                                    : starts_line || scan_is_block_end(lexer)) {
+                return close_unclosed(s, lexer);
+            }
+            return false;
+        }
+        if (word == WORD_CLAUSE || in_index(s) || !(valid[END] || incomplete)) {
+            return false;
+        }
+        return end_block(s, lexer, valid);
+    }
+    switch (word) {
         case WORD_END:
-            if (p->in_macro) {
-                return end_macro(s, lexer);
-            }
-            if ((p->before && in_index(s)) || (!valid[END] && !closes)) {
-                return false;
-            }
-            return end_block(s, lexer, valid);
         case WORD_CLAUSE:
-            return p->in_macro && end_macro(s, lexer);
+            return false;
         case WORD_INFIX:
             if (!valid[MACRO_START]) {
                 return false;
@@ -532,16 +636,24 @@ static bool scan_before_word(Scanner *s, TSLexer *lexer, const bool *valid, cons
             }
             break;
         case WORD_GENERATOR:
-            if (!valid[MACRO_START] && is_bracket(enclosing(s))) {
-                return p->in_macro && end_macro(s, lexer);
+            if (p->in_macro && !valid[MACRO_START] && (generator || in_generator(s))) {
+                return end_macro(s, lexer);
+            }
+            if (generator) {
+                if (!in_generator(s)) {
+                    push(s, GENERATOR);
+                }
+                return emit(lexer, GENERATOR_START);
+            }
+            if (in_generator(s) && p->after && !p->before) {
+                return false; // filter
             }
             break;
         case WORD_OTHER:
             break;
     }
     if (unclosed) {
-        pop(s);
-        return emit(lexer, CLOSE);
+        return close_unclosed(s, lexer);
     }
     return p->separated && emit_separator(s, lexer, valid);
 }
@@ -563,6 +675,9 @@ static bool scan_colon(Scanner *s, TSLexer *lexer, const bool *valid, const Posi
     bool quote = !is_space(next) && !lexer->eof(lexer) && next != ':' && next != ',' && next != ')' && next != ']' &&
                  next != '}' && next != ';' && next != '#';
     if (quote && p->before) {
+        if (next == '(' && in_index(s)) {
+            push(s, QUOTE_START);
+        }
         lexer->mark_end(lexer);
         return emit(lexer, QUOTE_COLON);
     }
@@ -695,6 +810,7 @@ bool tree_sitter_julia_external_scanner_scan(void *payload, TSLexer *lexer, cons
     while (is_space(lexer->lookahead) && !lexer->eof(lexer)) {
         p.space = true;
         p.newline |= lexer->lookahead == '\n';
+        p.skipped = lexer->lookahead == '\n' ? 0 : p.skipped + 1;
         if (lexer->lookahead == '\n' && (valid[NEWLINE] || valid[MACRO_END])) {
             Context context = enclosing(s);
             if (top(s) == MACRO && valid[MACRO_END] && context != PAREN && context != CURLY) {
@@ -708,12 +824,17 @@ bool tree_sitter_julia_external_scanner_scan(void *payload, TSLexer *lexer, cons
                 lexer->mark_end(lexer);
                 return emit(lexer, NEWLINE);
             }
-            if (valid[NEWLINE] && (context == SQUARE || context == INDEX)) {
+            if (valid[NEWLINE] && (context == SQUARE || context == INDEX) && !in_generator(s)) {
                 skip(lexer);
                 lexer->mark_end(lexer);
                 bool moved = false;
-                if (!scan_row_continuation(lexer, &moved)) {
+                bool generator = false;
+                if (!scan_row_continuation(lexer, &moved, &generator)) {
                     return emit(lexer, NEWLINE);
+                }
+                if (generator && valid[GENERATOR_START]) {
+                    push(s, GENERATOR);
+                    return emit(lexer, GENERATOR_START);
                 }
                 if (moved) {
                     return false;
@@ -735,8 +856,10 @@ bool tree_sitter_julia_external_scanner_scan(void *payload, TSLexer *lexer, cons
     }
 
     // Without an operator, the next line can't continue an expression in parentheses or braces, so the
-    // bracket was never closed.
-    bool unclosed = p.newline && p.after && !p.before && valid[CLOSE] && (top(s) == PAREN || top(s) == CURLY);
+    // bracket was never closed. The same goes for a ternary without a colon.
+    bool unclosed = p.newline && p.after && !p.before && valid[CLOSE] &&
+                    (top(s) == PAREN || top(s) == QUOTE || top(s) == CURLY || top(s) == TERNARY ||
+                     top(s) == GENERATOR);
 
     if (is_identifier_start(c)) {
         return scan_before_word(s, lexer, valid, &p, unclosed);
@@ -751,7 +874,7 @@ bool tree_sitter_julia_external_scanner_scan(void *payload, TSLexer *lexer, cons
             if (p.in_macro) {
                 return end_macro(s, lexer);
             }
-            return valid[CLOSE] && close_bracket(s, lexer, c);
+            return (p.after || p.before || valid[CLOSE]) && close_bracket(s, lexer, valid, c);
         case ';':
             if (top(s) == SIGNATURE && valid[SEPARATOR]) {
                 pop(s);
@@ -761,6 +884,9 @@ bool tree_sitter_julia_external_scanner_scan(void *payload, TSLexer *lexer, cons
         case '(':
         case '[':
         case '{': {
+            if (unclosed) {
+                return close_unclosed(s, lexer);
+            }
             if (p.separated) {
                 return emit_separator(s, lexer, valid);
             }
@@ -771,9 +897,10 @@ bool tree_sitter_julia_external_scanner_scan(void *payload, TSLexer *lexer, cons
         case ':':
             return scan_colon(s, lexer, valid, &p);
         case '@':
+        case '"':
+        case '`':
             if (unclosed) {
-                pop(s);
-                return emit(lexer, CLOSE);
+                return close_unclosed(s, lexer);
             }
             break;
         default:
