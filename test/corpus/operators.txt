@@ -276,3 +276,54 @@ foo(^, ÷, -)
   (identifier)
   (argument_list (operator) (operator) (operator))))
 
+==============================
+prefix ampersands
+==============================
+
+f(&a, b)
+
+@m &a + &b
+
+[a &b]
+
+a & b
+
+map(&, a)
+
+---
+
+(source_file
+  (call_expression
+    (identifier)
+    (argument_list
+      (unary_expression
+        (operator)
+        (identifier))
+      (identifier)))
+  (macrocall_expression
+    (macro_identifier
+      (identifier))
+    (macro_argument_list
+      (binary_expression
+        (unary_expression
+          (operator)
+          (identifier))
+        (operator)
+        (unary_expression
+          (operator)
+          (identifier)))))
+  (matrix_expression
+    (matrix_row
+      (identifier)
+      (unary_expression
+        (operator)
+        (identifier))))
+  (binary_expression
+    (identifier)
+    (operator)
+    (identifier))
+  (call_expression
+    (identifier)
+    (argument_list
+      (operator)
+      (identifier))))

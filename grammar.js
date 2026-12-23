@@ -78,7 +78,7 @@ const OPERATORS = {
   `,
 
   times: `
-    * / % & \\
+    * / % \\
     ⌿ ÷ · · ⋅ ∘ × ∩ ∧ ⊗ ⊘ ⊙ ⊚ ⊛ ⊠ ⊡ ⊓ ∗ ∙ ∤ ⅋ ≀ ⊼ ⋄ ⋆ ⋇ ⋉ ⋊ ⋋ ⋌ ⋏ ⋒ ⟑ ⦸ ⦼ ⦾ ⦿ ⧶ ⧷
     ⨇ ⨰ ⨱ ⨲ ⨳ ⨴ ⨵ ⨶ ⨷ ⨸ ⨻ ⨼ ⨽ ⩀ ⩃ ⩄ ⩋ ⩍ ⩎ ⩑ ⩓ ⩕ ⩘ ⩚ ⩜ ⩞ ⩟ ⩠ ⫛ ⊍ ▷ ⨝ ⟕ ⟖ ⟗ ⨟
   `,
@@ -139,7 +139,7 @@ const KEYWORDS = choice(
 
 const OPERATOR_SUFFIX = /[²³¹ʰʲʳʷʸˡˢˣᴬᴮᴰᴱᴳᴴᴵᴶᴷᴸᴹᴺᴼᴾᴿᵀᵁᵂᵃᵇᵈᵉᵍᵏᵐᵒᵖᵗᵘᵛᵝᵞᵟᵠᵡᵢᵣᵤᵥᵦᵧᵨᵩᵪᶜᶠᶥᶦᶫᶰᶸᶻᶿ′-‷⁗⁰ⁱ⁴-₎ₐ-ₜⱼⱽꜛꜜꜝ]*/;
 
-// Infix operators except `^`, which binds tighter than juxtaposition
+// Infix operators except `^`, which binds tighter than juxtaposition, and those that are also prefix operators
 const infixOperators = $ => [
   $._pair_operator,
   $._arrow_operator,
@@ -165,6 +165,9 @@ const infixOperators = $ => [
  * concerned. This is done by the `*_follow` rules, which never match, since they end in a token
  * that the scanner never returns. Only the scanner knows the context, see `src/scanner.c`.
  *
+ * These rules still show up in `node-types.json`, so where they need a visible name, it must be one
+ * of a node that can have the same children anyway.
+ *
  * If the number of states goes up a lot after a change, the reason is probably an expression, a
  * bracket, or an identifier in a new context where fewer tokens are valid.
  */
@@ -185,7 +188,7 @@ const expressionFollow = $ => [
   'elseif',
   'catch',
   'finally',
-  'for',
+  $._generator_start,
   'if',
 ];
 
@@ -196,12 +199,13 @@ const operandFollow = $ => [
   $._assignment_operator,
   $._lazy_or_operator,
   $._lazy_and_operator,
+  $._ampersand_operator,
   $._tilde_operator,
   $._unary_plus_operator,
-  'in',
-  'isa',
+  alias('in', $.operator),
+  alias('isa', $.operator),
   'where',
-  '=',
+  alias('=', $.operator),
   '::',
   '?',
   '...',
@@ -223,6 +227,12 @@ export default grammar({
   name: 'julia',
 
   word: $ => $._word_identifier,
+
+  // An expression is incomplete before these. `end` depends on the context, so it's handled by the scanner.
+  reserved: {
+    global: _ => ['else', 'elseif', 'catch', 'finally'],
+    none: _ => [],
+  },
 
   inline: $ => [
     $._terminator,
@@ -246,6 +256,7 @@ export default grammar({
     $._block_start,
     $._signature_start,
     $._ternary_start,
+    $._generator_start,
     $._macro_start,
     $._macro_end,
     $._juxtapose,
@@ -297,7 +308,7 @@ export default grammar({
     // Clauses may follow any block, as far as the grammar is concerned
     _block: $ => choice(
       $.block,
-      alias($._block_follow, $.block),
+      $._block_follow,
     ),
 
     _block_follow: $ => followedBy($, $.block, $._end, $._close, 'else', 'elseif', 'catch', 'finally'),
@@ -363,21 +374,21 @@ export default grammar({
     // Where only primary expressions are possible, these are missing as well
     _primary_operand: $ => choice(
       $._primary_expression,
-      alias($._operand_follow, $.identifier),
+      alias($._operand_follow, $.parenthesized_expression),
     ),
 
     _operand_follow: $ => followedBy($, $._primary_expression, '->', $._power_operator, $._type_order_operator),
 
     _bound_operand: $ => choice(
       $._primary_expression,
-      alias($._bound_follow, $.identifier),
+      alias($._bound_follow, $.parenthesized_expression),
     ),
 
     _bound_follow: $ => followedBy($, $._primary_expression, '->', $._power_operator),
 
     _factor_operand: $ => choice(
       $._primary_expression,
-      alias($._factor_follow, $.identifier),
+      alias($._factor_follow, $.parenthesized_expression),
     ),
 
     _factor_follow: $ => followedBy($, $._primary_expression, '->', $._type_order_operator),
@@ -613,7 +624,7 @@ export default grammar({
       $.interpolation_expression,
       $.prefixed_string_literal, // var"..."
       parenthesize($, $._exportable),
-      alias($._exportable_follow, $.identifier),
+      $._exportable_follow,
     ),
 
     _exportable_follow: $ => followedBy($, $._exportable, ...nameFollow($)),
@@ -624,7 +635,7 @@ export default grammar({
       alias($._scoped_macro, $.import_path),
       alias($._scoped_operator, $.import_path),
       $.import_path,
-      alias($._import_follow, $.import_path),
+      $._import_follow,
     ),
 
     _import_follow: $ => followedBy($, $.import_path, ...nameFollow($)),
@@ -682,7 +693,7 @@ export default grammar({
       $.interpolation_expression,
       $.quote_expression,
       alias('begin', $.identifier), // in indices
-      alias($._primary_follow, $.identifier),
+      alias($._primary_follow, $.parenthesized_expression),
     ),
 
     _array: $ => choice(
@@ -692,8 +703,9 @@ export default grammar({
     ),
 
     _generator_clauses: $ => seq(
+      $._generator_start,
       $.for_clause,
-      repeat(choice($.for_clause, $.if_clause)),
+      repeat(choice(seq($._generator_start, $.for_clause), $.if_clause)),
     ),
 
     comprehension_expression: $ => seq(
@@ -783,7 +795,7 @@ export default grammar({
       field('value', $._primary_expression),
       token.immediate('.'),
       choice(
-        $.identifier,
+        alias($._field_name, $.identifier),
         $.interpolation_expression,
         $.quote_expression,
         $._string,
@@ -819,6 +831,9 @@ export default grammar({
       $.argument_list,
       optional($.do_clause),
     )),
+
+    // Any keyword is allowed here (`x.else`). The precedence prefers prefixed strings (`A.r"x"`).
+    _field_name: $ => prec(-1, reserved('none', $._word_identifier)),
 
     _qualified_macro_identifier: $ => seq(
       $._primary_expression,
@@ -948,7 +963,7 @@ export default grammar({
         [prec.left, PREC.pipe_right, $._pipe_right_operator],
         [prec.left, PREC.colon, $._ellipsis_operator],
         [prec.left, PREC.plus, choice($._unary_plus_operator, $._plus_operator)],
-        [prec.left, PREC.times, $._times_operator],
+        [prec.left, PREC.times, choice($._times_operator, $._ampersand_operator)],
         [prec.left, PREC.rational, $._rational_operator],
         [prec.left, PREC.bitshift, $._bitshift_operator],
         [prec.right, PREC.power, $._power_operator],
@@ -963,6 +978,7 @@ export default grammar({
 
     // Without the marker from the scanner, these are always prefix operators
     _prefix_operator: $ => choice(
+      $._ampersand_operator,
       $._tilde_operator,
       $._unary_operator,
       $._unary_plus_operator,
@@ -992,8 +1008,13 @@ export default grammar({
       '?',
       $._ternary_start,
       $._expression,
-      alias($._ternary_colon, ':'),
-      prec(PREC.stmt, $._expression), // extends as far as possible
+      choice(
+        seq(
+          alias($._ternary_colon, ':'),
+          prec(PREC.stmt, $._expression), // extends as far as possible
+        ),
+        $._close, // incomplete, see `src/scanner.c`
+      ),
     )),
 
     typed_expression: $ => prec(PREC.decl, seq(
@@ -1091,7 +1112,7 @@ export default grammar({
       alias($._scoped_macro_name, $.field_expression),
     ),
 
-    _macro_word: $ => $._word_identifier,
+    _macro_word: $ => reserved('none', $._word_identifier),
 
     _scoped_macro_name: $ => prec(1, seq(
       choice(
@@ -1332,6 +1353,8 @@ export default grammar({
 
     _tilde_operator: _ => addDot('~'), // unary or assignment
 
+    _ampersand_operator: _ => addDot('&'), // unary or times
+
     _type_order_operator: _ => addDot('<: >:'), // unary or comparison
 
     _unary_operator: _ => addDot(OPERATORS.unary),
@@ -1397,7 +1420,8 @@ function numeral(range) {
  * @param {RuleOrLiteral[]} tokens
  */
 function followedBy($, rule, ...tokens) {
-  return prec(PREC.follow, seq(rule, choice(...tokens), $._never));
+  // With only one of these, error recovery could complete the rule by inserting a missing token
+  return prec(PREC.follow, seq(rule, choice(...tokens), $._never, $._never));
 }
 
 /**
