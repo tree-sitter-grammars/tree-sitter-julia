@@ -22,13 +22,5 @@ jobs:
           install-lib: false
       - name: Generate parser
         run: tree-sitter generate
-      # fuzz-action builds its dictionary with `iconv -c`, which exits with an error
-      # if a token (e.g. "∈") has no ASCII equivalent. Skip non-ASCII tokens instead.
-      - name: Work around iconv failure
-        run: |-
-          mkdir -p "$RUNNER_TEMP/bin"
-          printf '%s\n' '#!/bin/sh' "LC_ALL=C exec grep -v '[^ -~]'" > "$RUNNER_TEMP/bin/iconv"
-          chmod +x "$RUNNER_TEMP/bin/iconv"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Run fuzzer
         uses: tree-sitter/fuzz-action@v4
