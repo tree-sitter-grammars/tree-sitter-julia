@@ -235,6 +235,7 @@ export default grammar({
   },
 
   inline: $ => [
+    $._line_end,
     $._terminator,
     $._statement_form,
     $._tuple_form,
@@ -561,10 +562,14 @@ export default grammar({
       alias($._end, 'end'),
     ),
 
+    // `catch e` needs no separator, since what follows `catch` on the same line is always the variable: a name,
+    // `$e`, `var"e"`, or `(e)`. Other operands are not valid, but they don't affect the code around them this way.
     catch_clause: $ => seq(
       'catch',
-      optional($.identifier),
-      optional($._body),
+      choice(
+        seq($._primary_operand, optional($._body)),
+        optional(seq($._line_end, optional($._block))),
+      ),
     ),
 
     finally_clause: $ => seq(
@@ -1365,9 +1370,13 @@ export default grammar({
 
     _semicolon: _ => seq(';', repeat(token.immediate(';'))),
 
-    _terminator: $ => choice(
+    _line_end: $ => choice(
       seq($._newline, optional($._semicolon)),
       $._semicolon,
+    ),
+
+    _terminator: $ => choice(
+      $._line_end,
       seq($._separator, optional($._semicolon)), // `if a b end`, and docstrings on the same line
     ),
 

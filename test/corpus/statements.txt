@@ -181,6 +181,95 @@ end
     (line_comment)))
 
 
+==============================
+catch variables
+==============================
+
+try f() catch e g(e) end
+
+try
+  f()
+catch e
+  g(e)
+end
+
+try
+  f()
+catch e # comment
+  (a, b)
+end
+
+try f() catch e finally g() end
+
+try f() catch $e; 1 end
+
+try f() catch var"e"; 1 end
+
+try f() catch (e) 1 end
+
+---
+
+(source_file
+  (try_statement
+    (block
+      (call_expression (identifier) (argument_list)))
+    (catch_clause
+      (identifier)
+      (block
+        (call_expression (identifier) (argument_list (identifier))))))
+
+  (try_statement
+    (block
+      (call_expression (identifier) (argument_list)))
+    (catch_clause
+      (identifier)
+      (block
+        (call_expression (identifier) (argument_list (identifier))))))
+
+  (try_statement
+    (block
+      (call_expression (identifier) (argument_list)))
+    (catch_clause
+      (identifier)
+      (line_comment)
+      (block
+        (tuple_expression (identifier) (identifier)))))
+
+  (try_statement
+    (block
+      (call_expression (identifier) (argument_list)))
+    (catch_clause
+      (identifier))
+    (finally_clause
+      (block
+        (call_expression (identifier) (argument_list)))))
+
+  (try_statement
+    (block
+      (call_expression (identifier) (argument_list)))
+    (catch_clause
+      (interpolation_expression (identifier))
+      (block
+        (integer_literal))))
+
+  (try_statement
+    (block
+      (call_expression (identifier) (argument_list)))
+    (catch_clause
+      (prefixed_string_literal
+        (identifier)
+        (content))
+      (block
+        (integer_literal))))
+
+  (try_statement
+    (block
+      (call_expression (identifier) (argument_list)))
+    (catch_clause
+      (parenthesized_expression (identifier))
+      (block
+        (integer_literal)))))
+
 
 ==============================
 for statements
